@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+venv/
+checkpoints/
+data/
+shards/
+*.pt
+*.pth
+*.safetensors
+*.tar
+*.tar.gz
+*.npz
+*.jsonl
