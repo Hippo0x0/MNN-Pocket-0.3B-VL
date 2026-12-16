@@ -5,6 +5,12 @@
 
 **MNN-Pocket-0.3B-VL** is a lightweight, 100% **Apache-2.0** bilingual (Chinese & English) Vision-Language Model extending [`taobao-mnn/MNN-Pocket-0.3B`](https://huggingface.co/taobao-mnn/MNN-Pocket-0.3B) (`310M`) with [`google/siglip2-base-patch16-naflex`](https://huggingface.co/google/siglip2-base-patch16-naflex) (`85.8M`) via dynamic **2×2 Pixel Shuffle + Bucketed `NaFlex-AnyRes`** and a **Frozen-Base Conservative LoRA (`r=32, α=32`)** adapter (**`~412M` total parameters**).
 
+[**Watch the 17-second iPhone 17 Pro demo**](demo_cases/Pocket-VL-iPhone17Pro-ZH-EN.mp4)
+
+The model answers a question in Chinese about a camera, follows up in English, then identifies the sport in a second photo. Both sample images were sent automatically in a custom build of [MNN Chat for iOS](https://github.com/alibaba/MNN/tree/3.6.2/apps/iOS/MNNLLMChat). All three replies were generated on the phone.
+
+<a href="demo_cases/Pocket-VL-iPhone17Pro-ZH-EN.mp4"><img src="demo_cases/iphone-chat-preview.png" alt="Chinese camera question and English baseball question in MNN Chat on iPhone 17 Pro" width="480"></a>
+
 Beyond model weights, this repository provides a **fully reproducible, single-GPU sub-billion VLM training & verification scaffold** engineered for preemptible cloud GPUs (`<100` Colab Compute Units end-to-end).
 
 ---
