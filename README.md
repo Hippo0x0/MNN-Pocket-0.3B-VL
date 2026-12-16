@@ -11,6 +11,8 @@ The model answers a question in Chinese about a camera, follows up in English, t
 
 <a href="demo_cases/Pocket-VL-iPhone17Pro-ZH-EN.mp4"><img src="demo_cases/iphone-chat-preview.png" alt="Chinese camera question and English baseball question in MNN Chat on iPhone 17 Pro" width="480"></a>
 
+[Replay the chat by turn](https://huggingface.co/spaces/Hippo0x0/MNN-Pocket-0.3B-VL) · [Download the quantized MNN package](https://huggingface.co/Hippo0x0/MNN-Pocket-0.3B-VL/tree/main/mnn/MNN-Pocket-0.3B-VL) · [Build the iOS chat demo](ios/README.md) · [Run the interactive demo locally](#interactive-demo)
+
 Beyond model weights, this repository provides a **fully reproducible, single-GPU sub-billion VLM training & verification scaffold** engineered for preemptible cloud GPUs (`<100` Colab Compute Units end-to-end).
 
 ---
@@ -32,7 +34,7 @@ Beyond model weights, this repository provides a **fully reproducible, single-GP
 | **Vision Encoder** | `google/siglip2-base-patch16-naflex` (12L, patch 16) | `85.8M` | Unfrozen (`12/12` layers, FP32 master weights) |
 | **Projector** | `NaFlexPixelShuffleProjector` (`2×2` Shuffle + 2L GELU MLP + RMSNorm + 2D `image_newline` / `tile_sep`) | `3.56M` | Unfrozen (FP32 master weights) |
 | **LLM Backbone** | `taobao-mnn/MNN-Pocket-0.3B` (`28L × 896d` `Qwen3ForCausalLM`, 32K ctx) | `310.0M` | **100% Frozen** (`bfloat16` in VRAM, FP32 `rotary_emb.inv_freq`) |
-| **LLM LoRA** | Zero-dependency `LoRALinear` on `q/k/v/o/gate/up/down` (`r=32, α=32, dropout=0.05`) | `12.65M` | Unfrozen (FP32 master weights) |
+| **LLM LoRA** | Zero-dependency `LoRALinear` on `q/k/v/o/gate/up/down` (`r=32, α=32, dropout=0.05`) | `14.34M` | Unfrozen (FP32 master weights) |
 
 ---
 
@@ -138,7 +140,7 @@ Measured identically on the same Apple Silicon Mac (`torch.bfloat16`, greedy dec
 
 ---
 
-## Interactive Demo (Gradio / Hugging Face Space)
+## Interactive Demo
 
 A ready-to-deploy Gradio demo lives in [`hf_space/`](hf_space/) featuring curated multimodal showcase images, real-time visual-token & throughput telemetry, and a **Pure-Text A/B tab (`LoRA-OFF` vs `LoRA-ON`)**:
 
@@ -188,7 +190,7 @@ python train_vlm.py --stage v1_0_lora --llm-lora-r 32 --llm-lora-alpha 32 --llm-
 
 1. **`OCRBench` Tail Subtasks (`KIE`, `HMER` & Random Strings)**: Trained for `1.0 epoch` on `~590K` SFT samples; regular/artistic/handwritten scene text (`66.0% / 64.0% / 44.0%`) and scene VQA (`43.0%`) are solid, while unseen handwritten LaTeX math (`HMER`, `0.0%`), receipt `KIE` (`8.5%`), and non-semantic/long-digit strings (`14.0%–16.0%`) lower the full-1,000 average to `27.30%`.
 2. **Dense Document Resolution & `CircularEval` Position Bias**: Full-split `DocVQA ANLS (32.88%)` and `ChartQA (43.12%)` improve `5×–6×` over `v0.1` (`6.54% / 7.50%`) yet remain below multi-million-sample `0.5B` baselines; on `MMBench-CN`, single-pass accuracy reaches `39.34%` while strict `4× CircularEval` drops to `13.60%` due to sub-billion option-position bias.
-3. **Single-Image Input Protocol**: Currently places a single image prefix per turn; simultaneous multi-image interleaving (`<|img_start|>/<|img_end|>`) and native **MNN C++ / INT4 (`llm.mnn` + `visual.mnn`)** mobile bundles are scheduled for **`v1.1`**.
+3. **Single-image context**. The iOS demo keeps the latest photo for follow-up questions. Sending a new image starts a fresh visual context. The mobile encoder resizes to 384×384, so accuracy on fine text and small numbers may differ from the PyTorch AnyRes results.
 
 ## License
 

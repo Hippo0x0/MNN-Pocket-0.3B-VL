@@ -4,7 +4,10 @@ emoji: 👁️
 colorFrom: yellow
 colorTo: blue
 sdk: gradio
-sdk_version: 5.25.0
+sdk_version: 6.33.1
+python_version: "3.11"
+models:
+  - Hippo0x0/MNN-Pocket-0.3B-VL
 app_file: app.py
 pinned: false
 license: apache-2.0

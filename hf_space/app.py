@@ -33,7 +33,7 @@ else:
     sys.path.insert(0, str(HERE))
     for fname in ("vlm_model.py", "anyres_tiling.py", "chat_vlm.py"):
         if not (HERE / fname).exists():
-            p = hf_hub_download(REPO_ID, fname)
+            p = hf_hub_download(REPO_ID, fname, revision="0c5b5f284a4a493e91c56d98b6cb9b1d598889fb")
             (HERE / fname).write_bytes(Path(p).read_bytes())
 
 from anyres_tiling import choose_anyres_grid  # noqa: E402
@@ -55,7 +55,6 @@ def get_model():
     local_candidates = [
         PARENT / "model.safetensors",
         HERE / "model.safetensors",
-        Path("/Users/zhuopeijin/Code/algorithm/llm/pocket-0.3B-vl/checkpoints/hf_release_v1.0/model.safetensors"),
     ]
     ckpt_path = next((p for p in local_candidates if p.exists()), None)
     if ckpt_path is None:
@@ -78,6 +77,10 @@ def _run_inference(
 ) -> tuple[str, str]:
     if not prompt or not prompt.strip():
         return "请输入问题或指令 / Please enter a prompt.", ""
+    if len(prompt)>1600 or not 1<=max_new_tokens<=384 or not 256<=max_patches<=1024:
+        raise gr.Error("Use a shorter question or reduce the token limit.")
+    if image is not None and image.width*image.height>16000000:
+        raise gr.Error("Please use an image under 16 megapixels.")
     vlm, tok, img_proc, device = get_model()
     chat = f"<|im_start|>user\n{prompt.strip()}<|im_end|>\n<|im_start|>assistant\n"
     input_ids = torch.tensor([tok.encode(chat, add_special_tokens=False)], dtype=torch.long, device=device)
@@ -156,6 +159,8 @@ def build_ui() -> gr.Blocks:
     cam_path = _example_img("demo_camera_dakota.jpg")
     ball_path = _example_img("demo_baseball_22.jpg")
     examples = [
+        [cam_path, "这台相机机身主体是什么颜色的？"],
+        [ball_path, "What sport is being played?"],
         [cam_path, "What brand is written on the top-left of this camera?"],
         [cam_path, "这台相机机身主体是什么颜色的？顶部印着什么品牌？"],
         [cam_path, "请问相机背面液晶屏上显示的剩余电量是多少？如果图中看不到请明确说明。"],
@@ -167,7 +172,7 @@ def build_ui() -> gr.Blocks:
         gr.Markdown(
             """
 # 👁️ MNN-Pocket-0.3B-VL (`v1.0-preview`)
-**412M Apache-2.0 Bilingual VLM** (`SigLIP2-Base-NaFlex 86M` + `2×2 Pixel Shuffle` + **100% Frozen `MNN-Pocket-0.3B 310M`** + `12.65M LoRA`).
+**412M Apache-2.0 Bilingual VLM** (`SigLIP2-Base-NaFlex 86M` + `2×2 Pixel Shuffle` + **100% Frozen `MNN-Pocket-0.3B 310M`** + `14.34M LoRA`).
 Reproduced end-to-end under **`<100` Colab Compute Units**.
 
 > **Honest Preview Scope (`v1.0-preview`)**: Strong on scene text OCR (`Regular 66% / Artistic 64%`), bilingual VQA, anti-hallucination (`POPE 76.8%`), and **0.00% pure-text degradation** (LoRA automatically turns OFF when no image is uploaded). Dense Chinese small-font desktop screenshots and handwritten LaTeX formulas are targeted for `v1.1`.
@@ -198,7 +203,7 @@ Reproduced end-to-end under **`<100` Colab Compute Units**.
             run_btn.click(
                 _run_inference,
                 inputs=[prompt_in, img_in, lora_mode, anyres_chk, max_patches, max_tok, rep_pen],
-                outputs=[out_txt, stats_md],
+                outputs=[out_txt, stats_md], api_name="answer", concurrency_id="model", concurrency_limit=1,
             )
 
         with gr.Tab("Pure-Text A/B: LoRA-OFF vs LoRA-ON"):
@@ -214,11 +219,11 @@ Reproduced end-to-end under **`<100` Colab Compute Units**.
                 ab_off = gr.Textbox(lines=7, label="LoRA OFF (100% Bit-Exact Base LLM)")
                 ab_on = gr.Textbox(lines=7, label="LoRA ON (Merged Single-File Behavior)")
             ab_stats = gr.Markdown()
-            ab_btn.click(run_ab_pure_text, inputs=[ab_prompt, ab_max_tok], outputs=[ab_off, ab_on, ab_stats])
+            ab_btn.click(run_ab_pure_text, inputs=[ab_prompt, ab_max_tok], outputs=[ab_off, ab_on, ab_stats], api_name="compare", concurrency_id="model", concurrency_limit=1)
 
-    return demo
+    return demo.queue(max_size=8, api_open=False)
 
 
 if __name__ == "__main__":
     app = build_ui()
-    app.launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", "7860")))
+    app.launch(max_file_size="10mb", server_name=os.getenv("GRADIO_SERVER_NAME", "0.0.0.0" if os.getenv("SPACE_ID") else "127.0.0.1"), server_port=int(os.environ.get("PORT", "7860")))

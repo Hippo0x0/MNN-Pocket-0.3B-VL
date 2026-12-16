@@ -1,0 +1,292 @@
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Interactor/LLMChatInteractor.swift b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Interactor/LLMChatInteractor.swift
+index 087e432..bed59f7 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Interactor/LLMChatInteractor.swift
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Interactor/LLMChatInteractor.swift
+@@ -59,6 +59,10 @@ final class LLMChatInteractor: ChatInteractorProtocol {
+     ///   - userType: The type of user sending the message (user, assistant, or system)
+     /// - Throws: Any error that occurs during message processing
+     func send(draftMessage: ExyteChat.DraftMessage, userType: UserType) async throws {
++        try await send(draftMessage: draftMessage, userType: userType, sample: nil)
++    }
++
++    func send(draftMessage: ExyteChat.DraftMessage, userType: UserType, sample: URL?) async throws {
+         if draftMessage.id != nil {
+             guard let index = chatState.value.firstIndex(where: { $0.uid == draftMessage.id }) else {
+                 return
+@@ -78,12 +82,15 @@ final class LLMChatInteractor: ChatInteractorProtocol {
+             sender = chatData.system
+         }
+ 
+-        let message: LLMChatMessage = await draftMessage.toLLMChatMessage(
++        var message: LLMChatMessage = await draftMessage.toLLMChatMessage(
+             id: UUID().uuidString,
+             user: sender,
+             status: status
+         )
+ 
++        if let sample {
++            message.images = [LLMChatImage(id: UUID().uuidString, thumbnail: sample, full: sample)]
++        }
+         await MainActor.run { [weak self] in
+             switch userType {
+             case .user, .system:
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Models/LLMChatMessage.swift b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Models/LLMChatMessage.swift
+index 0e126ab..15b16d8 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Models/LLMChatMessage.swift
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Models/LLMChatMessage.swift
+@@ -16,7 +16,7 @@ struct LLMChatMessage {
+     var useMarkdown: Bool = true
+     var text: String
+     var thinkText: String = ""
+-    let images: [LLMChatImage]
++    var images: [LLMChatImage]
+     let videos: [LLMChatVideo]
+     let recording: Recording?
+     let replyMessage: ReplyMessage?
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/ViewModels/LLMChatViewModel.swift b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/ViewModels/LLMChatViewModel.swift
+index 1863d19..c171574 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/ViewModels/LLMChatViewModel.swift
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/ViewModels/LLMChatViewModel.swift
+@@ -484,7 +484,22 @@ final class LLMChatViewModel: ObservableObject, StreamingMessageProvider {
+         }
+     }
+ 
+-    func getLLMRespsonse(draft: DraftMessage) {
++    @MainActor func pocketTour() async {
++        guard ProcessInfo.processInfo.arguments.contains("--pocket-tour") else { return }
++        try? await Task.sleep(nanoseconds: 800_000_000)
++        guard !Task.isCancelled else { return }
++        if ProcessInfo.processInfo.arguments.contains("--record-chat") { StartPocketRecording() }
++        for (file, question) in [("demo_camera_dakota.jpg","这台相机机身主体是什么颜色的？"), ("","What color is it? Answer in English."), ("demo_baseball_22.jpg","What sport is being played?")] {
++            try? await Task.sleep(nanoseconds: 6_000_000_000)
++            guard !Task.isCancelled, isModelLoaded, !isProcessing else { return }
++            let image = file.isEmpty ? nil : URL(fileURLWithPath: modelInfo.localPath).appendingPathComponent(file)
++            let draft = DraftMessage(text: question, thinkText: "", medias: [], recording: nil, replyMessage: nil, createdAt: Date())
++            do { try await interactor.send(draftMessage: draft, userType: .user, sample: image) } catch { return }
++            getLLMRespsonse(draft: draft, sample: image)
++        }
++    }
++
++    func getLLMRespsonse(draft: DraftMessage, sample: URL? = nil) {
+         Task {
+             await llmState.setProcessing(true)
+             var content = draft.text
+@@ -495,7 +510,8 @@ final class LLMChatViewModel: ObservableObject, StreamingMessageProvider {
+             var imageDictionary: [String: UIImage] = [:]
+             var missingAttachments: [String] = []
+             var hasVideoInput = false
+-            let shouldUseMultimodalAPI = self.useMultimodalPromptAPI
++            let shouldUseMultimodalAPI = self.useMultimodalPromptAPI && self.modelInfo.modelName != "MNN-Pocket-0.3B-VL"
++            if let sample { legacyImagePlaceholders.append("<img>\(sample.path)</img>") }
+ 
+             for (index, media) in medias.enumerated() {
+                 switch media.type {
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Views/LLMChatView.swift b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Views/LLMChatView.swift
+index 9a35d7f..c133a63 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Views/LLMChatView.swift
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/Chat/Views/LLMChatView.swift
+@@ -206,6 +206,7 @@ struct LLMChatView: View {
+                 viewModel.onStart()
+                 setupBatchTestCallbacks()
+             }
++            .task(id: viewModel.isModelLoaded) { if viewModel.isModelLoaded { await viewModel.pocketTour() } }
+             .onDisappear(perform: viewModel.onStop)
+             .onReceive(NotificationCenter.default.publisher(for: .dismissKeyboard)) { _ in
+                 // Hidden keyboard
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/DiffusionSession.mm b/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/DiffusionSession.mm
+index 0651951..0de3816 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/DiffusionSession.mm
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/DiffusionSession.mm
+@@ -1,3 +1,5 @@
++#import "DiffusionSession.h"
++#if __has_include(<MNN/diffusion/diffusion.hpp>)
+ //
+ //  DiffusionSession.mm
+ //  MNNLLMiOS
+@@ -82,3 +84,8 @@ using namespace MNN::DIFFUSION;
+ }
+ 
+ @end
++
++#else
++@implementation DiffusionSession
++@end
++#endif
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/LLMInferenceEngineWrapper.mm b/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/LLMInferenceEngineWrapper.mm
+index c42cf16..6d3ac04 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/LLMInferenceEngineWrapper.mm
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/LLMInferenceEngineWrapper.mm
+@@ -1095,10 +1095,31 @@ bool removeDirectorySafely(const std::string& path) {
+                     NSLog(@"[AudioWrapper] Inference start (text): enable_audio_output=%@, talker_speaker=%@", blockSelf->_enableAudioOutput.load() ? @"YES" : @"NO", blockSelf->_talkerSpeaker ?: @"(nil)");
+                     
+                     // Start inference with initial response processing
+-                    blockSelf->_llm->response(blockSelf->_history, &os, "<eop>", 1);
++                    bool pocket = [blockSelf->_modelPath.lastPathComponent isEqualToString:@"MNN-Pocket-0.3B-VL"];
++                    if (pocket) {
++                        MNN::Express::ExecutorScope scope(blockSelf->_llm->getExecutor());
++                        ChatMessages turns;
++                        std::string image;
++                        for (auto turn : blockSelf->_history) {
++                            if (turn.first == "system") continue;
++                            auto end = turn.second.find("</img>");
++                            if (turn.first == "user" && turn.second.find("<img>") == 0 && end != std::string::npos) {
++                                turns.clear();
++                                image = turn.second.substr(0, end + 6);
++                                turn.second.erase(0, end + 6);
++                            }
++                            turns.push_back(turn);
++                        }
++                        blockSelf->_llm->reset();
++                        auto ids = blockSelf->_llm->tokenizer_encode(image + blockSelf->_llm->apply_chat_template(turns));
++                        NSLog(@"Pocket input tokens=%zu image=%d", ids.size(), !image.empty());
++                        blockSelf->_llm->response(ids, &os, "<eop>", 1);
++                    } else {
++                        blockSelf->_llm->response(blockSelf->_history, &os, "<eop>", 1);
++                    }
+                     
+                     int current_size = 1;
+-                    int max_new_tokens = 999999;
++                    int max_new_tokens = pocket ? 128 : 999999;
+                     
+                     // Continue generation with precise token-by-token control
+                     while (!blockSelf->_shouldStopInference.load() && 
+@@ -1113,6 +1134,11 @@ bool removeDirectorySafely(const std::string& path) {
+                         // std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                     }
+                     
++                    if (pocket && !blockSelf->_shouldStopInference.load()) {
++                        auto ctx = blockSelf->_llm->getContext();
++                        std::lock_guard<std::mutex> lock(blockSelf->_historyMutex);
++                        blockSelf->_history.emplace_back("assistant", ctx->generate_str);
++                    }
+                     if (!blockSelf->_shouldStopInference.load() && blockSelf->_enableAudioOutput.load()) {
+                         NSLog(@"[AudioWrapper] Text generation completed, generating waveform (enable_audio_output=YES)");
+                         blockSelf->_llm->generateWavform();
+@@ -2493,3 +2519,81 @@ bool removeDirectorySafely(const std::string& path) {
+ }
+ 
+ @end
++
++// Capture only the demo window during an explicitly requested sample tour.
++#import <AVFoundation/AVFoundation.h>
++@interface TourCapture : NSObject
++@property(nonatomic,strong) AVAssetWriter *writer;
++@property(nonatomic,strong) AVAssetWriterInput *track;
++@property(nonatomic,strong) AVAssetWriterInputPixelBufferAdaptor *buffers;
++@property(nonatomic,weak) UIWindow *window;
++@property(nonatomic) double start;
++@property(nonatomic,strong) NSTimer *timer;
++@end
++@implementation TourCapture
++- (BOOL)begin:(UIWindow *)window {
++    self.window = window;
++    NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
++    NSURL *url = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"Tour-%@.mp4",NSUUID.UUID.UUIDString]];
++    NSError *error = nil;
++    self.writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:&error];
++    if (!self.writer) { NSLog(@"%@",error); return NO; }
++    int w = 2*window.bounds.size.width, h = 2*window.bounds.size.height;
++    self.track = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
++        AVVideoCodecKey:AVVideoCodecTypeH264, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h),
++        AVVideoCompressionPropertiesKey:@{AVVideoAverageBitRateKey:@4500000}}];
++    self.track.expectsMediaDataInRealTime = YES;
++    self.buffers = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:self.track
++        sourcePixelBufferAttributes:@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
++        (id)kCVPixelBufferWidthKey:@(w),(id)kCVPixelBufferHeightKey:@(h),
++        (id)kCVPixelBufferCGBitmapContextCompatibilityKey:@YES}];
++    [self.writer addInput:self.track];
++    if (![self.writer startWriting]) return NO;
++    [self.writer startSessionAtSourceTime:kCMTimeZero];
++    self.start = CACurrentMediaTime();
++    self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0/15 target:self selector:@selector(frame:) userInfo:nil repeats:YES];
++    return YES;
++}
++- (void)frame:(NSTimer *)timer {
++    double elapsed = CACurrentMediaTime()-self.start;
++    if (elapsed>=24 || self.window.windowScene.activationState==UISceneActivationStateBackground) {
++        [timer invalidate];
++        [self.track markAsFinished];
++        [self.writer finishWritingWithCompletionHandler:^{
++            NSLog(@"Tour %@ %@", self.writer.outputURL.lastPathComponent,self.writer.error);
++        }];
++        return;
++    }
++    if (!self.track.readyForMoreMediaData) return;
++    CVPixelBufferRef buffer = nil;
++    if (CVPixelBufferPoolCreatePixelBuffer(NULL,self.buffers.pixelBufferPool,&buffer)!=kCVReturnSuccess) return;
++    CVPixelBufferLockBaseAddress(buffer,0);
++    CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
++    CGContextRef ctx = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(buffer),CVPixelBufferGetWidth(buffer),
++        CVPixelBufferGetHeight(buffer),8,CVPixelBufferGetBytesPerRow(buffer),color,kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst);
++    CGColorSpaceRelease(color);
++    if (ctx) {
++        CGContextTranslateCTM(ctx,0,CVPixelBufferGetHeight(buffer));
++        CGContextScaleCTM(ctx,2,-2);
++        UIGraphicsPushContext(ctx);
++        [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:NO];
++        UIGraphicsPopContext();
++        CGContextRelease(ctx);
++    }
++    CVPixelBufferUnlockBaseAddress(buffer,0);
++    if (ctx) [self.buffers appendPixelBuffer:buffer withPresentationTime:CMTimeMakeWithSeconds(elapsed,600)];
++    CVPixelBufferRelease(buffer);
++}
++@end
++
++extern "C" void StartPocketRecording(void) {
++    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
++        if (![scene isKindOfClass:[UIWindowScene class]] || scene.activationState != UISceneActivationStateForegroundActive) continue;
++        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
++            if (window.isKeyWindow) {
++                [[TourCapture new] begin:window];
++                return;
++            }
++        }
++    }
++}
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/SanaDiffusionSession.mm b/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/SanaDiffusionSession.mm
+index 9e1c69f..17d44ab 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/SanaDiffusionSession.mm
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/InferenceEngine/SanaDiffusionSession.mm
+@@ -1,3 +1,5 @@
++#import "SanaDiffusionSession.h"
++#if __has_include(<MNN/diffusion/diffusion.hpp>)
+ //
+ //  SanaDiffusionSession.mm
+ //  MNNLLMiOS
+@@ -504,3 +506,8 @@ using namespace CV;
+ }
+ 
+ @end
++
++#else
++@implementation SanaDiffusionSession
++@end
++#endif
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOS-Bridging-Header.h b/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOS-Bridging-Header.h
+index da434c5..49cb2d1 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOS-Bridging-Header.h
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOS-Bridging-Header.h
+@@ -13,3 +13,5 @@
+ #import "SanaDiffusionSession.h"
+ 
+ #endif /* MNNLLMiOS_Bridging_Header_h */
++
++void StartPocketRecording(void);
+diff --git a/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOSApp.swift b/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOSApp.swift
+index 4b87495..71ab08c 100644
+--- a/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOSApp.swift
++++ b/apps/iOS/MNNLLMChat/MNNLLMiOS/MNNLLMiOSApp.swift
+@@ -19,7 +19,11 @@ struct MNNLLMiOSApp: App {
+ 
+     var body: some Scene {
+         WindowGroup {
+-            MainTabView()
++            if let model = ModelInfo.getAvailableLocalModels().first(where: { $0.modelName == "MNN-Pocket-0.3B-VL" }) {
++                NavigationStack { LLMChatView(modelInfo: model) }
++            } else {
++                MainTabView()
++            }
+         }
+     }
+ }
