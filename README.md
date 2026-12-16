@@ -100,6 +100,47 @@ All 7 multimodal benchmarks (**`28,678` total items, 100% full official splits**
 | *Ref: `v1.0` Full-SFT (`step 1,580`)* | `28.90%` / `32.62%` | `45.92%` | `30.46%` | `31.90%` | `31.00%` *(`-8.33%`)* | CoT degraded & 2029 Olympics refusal lost |
 | **Merged Single-File (`model_merged`)** | **`29.12%`** / `25.78%` | **`44.49%`** *(+1.98%)* | **`30.20%`** *(+0.85%)* | **`32.50%`** *(+2.70%)* | **`43.33%`** *(+4.00%)* | **Reasoning & refusal preserved**; open-ended replies slightly more concise |
 
+### 3. Landscape Comparison vs. Sub-Billion Edge VLMs (`256M – 800M`)
+
+#### A. Official Full-Split Multimodal Overview (Honest Compute-Normalized Comparison)
+
+> Competitor scores come from their official papers / model cards (trained on tens of millions of samples with full-parameter tuning). `MNN-Pocket-0.3B-VL` is trained end-to-end on `~1.1M` open samples (`<100` Colab Compute Units) with a **100% frozen LLM base**.
+
+| Model | Params | Data / Compute | `OCRBench` (1K) | `TextVQA` | `DocVQA` | `ChartQA` | `POPE` | `MMStar` | Pure-Text Retention |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`MNN-Pocket-0.3B-VL` (`v1.0-preview`)** | **412M** | **~1.1M / `<100` CU** | `27.3%` *(Reg `66%`)* | `39.6%` | `32.9%` | `43.1%` | **`76.8%`** (`F1 78.3`) | `29.1%` | **Bit-Exact `0%` loss (LoRA-OFF); `GSM8K 43.3%` merged** |
+| `SmolVLM2-256M` (HF) | 256M | Multi-stage 10M+ | `52.6%` | `49.9%` | `58.3%` | `55.8%` | — | `34.6%` | Full-SFT (pure-text degraded) |
+| `SmolVLM2-500M` (HF) | 507M | Multi-stage 10M+ | `61.0%` | `60.5%` | `70.5%` | `63.2%` | — | `38.3%` | Full-SFT (`GSM8K 4.0%`, see Table B) |
+| `LFM2-VL-450M` (Liquid AI) | 450M | Multi-stage 10M+ | `65.7%` | — | — | — | `83.8%` | `40.9%` | Full-SFT (English-centric) |
+| `FastVLM-0.5B` (Apple) | ~500M+ | Multi-stage 10M+ | `63.9%` | `64.5%` | `82.5%` | `76.0%` | — | — | Full-SFT (English-centric) |
+| `Qwen3.5-0.8B` (Alibaba) | ~800M | Trillion-token native | `74.5%+` | `~68.3%` | `~88.5%` | `~69.5%` | — | `55.9%+` | Native multimodal (~2× larger) |
+
+#### B. Same-Machine Apple Silicon MPS Head-to-Head (`MNN-Pocket-0.3B-VL` vs. `SmolVLM2-500M-Video-Instruct`)
+
+Measured identically on the same Apple Silicon Mac (`torch.bfloat16`, greedy decoding, `0` cloud CU):
+
+| Dimension (Same-Machine Apple Silicon MPS) | **`MNN-Pocket-0.3B-VL` (`412M`)** | `SmolVLM2-500M` (`507M`) | Takeaway |
+| :--- | :---: | :---: | :--- |
+| **Pure-Text Decode Speed** | **`55.2 tok/s`** *(LoRA-OFF)* | `41.6 tok/s` | **`1.33×` faster** |
+| **Single Frame (`640×480`) Speed / Visual Tokens** | **`32.9 tok/s` (`≤256` tok)** | `16.3 tok/s` (`832` tok) | **`2.02×` faster**, **`3.3×` fewer visual tokens** |
+| **Portrait A4 (`1440×2020`) Speed** | **`15.5 tok/s`** | `1.4 tok/s` (`28.0s` / 64 tok) | **`11.1×` faster** (`SmolVLM2` 17-tile split also OOMed MPS on large `MMBench-CN` images; ours ran all `28,678` items with `0` OOM) |
+| **`GSM8K` Math CoT** | **`39.3%` (OFF) / `43.3%` (Merged)** | `4.0%` *(n=100)* | **`10.8×` higher math reasoning** (`SmolVLM2` computes `17+28=35`) |
+| **`C-Eval` Chinese Knowledge (`8-subj, n=195`)** | **`29.74%`** *(All-52: `29.6%`)* | `26.67%` | **`+3.07%`** stronger Chinese knowledge |
+| **`ARC-Easy` (`val, n=500`)** | `46.80%` *(Full test: `44.5%`)* | **`53.00%`** | `SmolVLM2` stronger on English science MCQ |
+| **`MMBench-CN` (`dev`, identical first `100` items)** | `51.0% lp / 44.0% gen` *(Full `4,329`: `39.3%`)* | **`56.0% lp / 53.0% gen`** *(OOM >100)* | Competitive on Chinese VQA despite `10×` less data |
+| **Anti-Hallucination Refusal (`2029 Olympics`)** | **Clean refusal (no hallucination)** | Hallucinated `"Beijing"` + looped | Frozen-base DPO alignment fully preserved |
+
+---
+
+## Interactive Demo (Gradio / Hugging Face Space)
+
+A ready-to-deploy Gradio demo lives in [`hf_space/`](hf_space/) featuring curated multimodal showcase images, real-time visual-token & throughput telemetry, and a **Pure-Text A/B tab (`LoRA-OFF` vs `LoRA-ON`)**:
+
+```bash
+pip install -r hf_space/requirements.txt
+python hf_space/app.py
+```
+
 ---
 
 ## Reproducible Training & Verification Pipeline

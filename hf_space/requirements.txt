@@ -1,0 +1,6 @@
+torch>=2.4.0
+transformers>=4.51.0
+safetensors>=0.4.3
+pillow>=10.0.0
+huggingface-hub>=0.25.0
+accelerate>=0.34.0
