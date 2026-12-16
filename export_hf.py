@@ -133,7 +133,7 @@ def main() -> None:
     (out / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     src_dir = Path(__file__).resolve().parent
-    for fname in ["anyres_tiling.py", "vlm_model.py", "chat_vlm.py", "eval_benchmark.py"]:
+    for fname in ["anyres_tiling.py", "vlm_model.py", "chat_vlm.py", "eval_benchmark.py", "eval_llm_retention.py"]:
         shutil.copy2(src_dir / fname, out / fname)
     demo_src = src_dir / "demo_cases"
     if demo_src.is_dir():

@@ -76,26 +76,29 @@ ans_txt, _, _ = generate_reply(
 
 ---
 
-## Benchmarks (`v1.0-preview`, `step 4,610`, Local Apple Silicon MPS, `bfloat16`, Greedy)
+## Benchmarks (`v1.0-preview`, `step 4,610`, 100% Full Public Splits, Apple Silicon MPS `bfloat16`, Greedy)
 
-### 1. Multimodal Benchmarks
+All 7 multimodal benchmarks (**`28,678` total items, 100% full official splits**) and 5 pure-text benchmarks (**`7,194` total items**) are evaluated with `eval_benchmark.py` (`v2.0-official`) and `eval_llm_retention.py --full`, saving per-item `.predictions.jsonl` logs for zero-GPU offline auditing (`--rescore-jsonl`).
 
-| Benchmark | Split / Eval Size | `v0.1` (Single-Frame `576`) | **`v1.0-preview` (`step 4,610`, `AnyRes`)** | Delta vs `v0.1` |
-| :--- | :---: | :---: | :---: | :---: |
-| **`OCRBench`** | **Full test (`1,000`)** | `16.3%` | **`27.1%`** *(Regular scene text `0–200`: `56.0%`)* | **`+10.8%`** *(+66% rel)* |
-| **`MMStar`** | **Full val (`1,500`)** | `29.87%` (`gen`) | **`29.47%`** (`gen`) / `27.13%` (`lp`) | `-0.40%` |
-| **`MMBench-CN`** | dev (`n=500`) | `43.4%` (`lp`) / `39.2%` (`gen`) | **`30.4%`** (`lp`) / `25.4%` (`gen`) | `-13.0%` *(see Limitations)* |
-| **`TextVQA`** | val (`n=200`) | `21.0%` *(n=100)* | **`40.67%`** | **`+19.7%`** *(~2×)* |
-| **`DocVQA`** | val (`n=200`) | `2.0%` *(n=100)* | **`26.0%`** | **`+24.0%`** *(13×)* |
-| **`ChartQA`** | test (`n=200`) | `3.0%` *(n=100)* | **`24.5%`** | **`+21.5%`** *(8×)* |
-| **`POPE`** | test (`n=200`) | `61.0%` / F1 `66.1` | **`63.5%` / F1 `68.7`** (`yes_rate=66.5%`) | **`+2.5%` / `+2.6` F1** |
+### 1. Multimodal Benchmarks (100% Full Splits + Identical-ID `v0.1` Calibration)
 
-### 2. Pure-Text Retention (`taobao-mnn/MNN-Pocket-0.3B` Base vs `v1.0-preview`)
+| Benchmark | Official Metric | **100% Full Split (`v1.0-preview`)** | Stratified `n=200/500` (`v0.1` → `v1.0-preview`, Same IDs) | Key Subtask Breakdown (`100% Full Split`) |
+| :--- | :--- | :---: | :---: | :--- |
+| **`OCRBench`** (`test`, `1,000`) | Official Subtask-Aware (`HME100k` exact) | **`27.30%`** (`273` pts) | `15.33%` → **`27.67%`** *(n=300)* | `Regular 66.0%`, `Artistic 64.0%`, `Irregular 48.0%`, `Handwriting 44.0%`, `Scene VQA 43.0%`, `Doc VQA 22.0%`, `Non-Semantic 16.0%`, `Digits 14.0%`, `KIE 8.5%`, `HMER 0.0%` |
+| **`ChartQA`** (`test`, `2,500`) | Official Relaxed Acc (`@5%`) | **`43.12%`** *(Year-exact: `39.44%`)* | `7.50%` → **`38.00%`** | `Augmented (1,250):` **`62.64%`** \| `Human (1,250):` **`23.60%`** |
+| **`TextVQA`** (`val`, `5,000`) | Official EvalAI 10-Annotator LOO | **`39.63%`** | `23.00%` → **`44.00%`** | Preserves decimals (`1.2 ≠ 12`), no substring max-pooling |
+| **`DocVQA`** (`val`, `5,349`) | Official ICDAR `ANLS (τ=0.5)` | **`32.88%`** *(Raw punct: `26.84%`)* | `6.54%` → **`37.96%`** | Standard `lmms-eval` trailing sentence-period strip |
+| **`POPE`** (`Full`, `9,000`) | 3-Split Macro Acc / F1 (`Gen`) | **`76.82%` / F1 `78.25`** *(LP: `75.76%`)* | `73.63%` → **`76.12%`** *(n=201)* | `Random (3,000):` **`79.87%` (F1 `80.51`)** \| `Popular (3,000):` **`78.27%`** \| `Adversarial (3,000):` **`72.33%`** |
+| **`MMBench-CN`** (`dev`, `4,329`) | Vanilla Gen / `4× CircularEval` | **`39.34%`** *(Circular: `13.60%`)* | `40.80%` → **`40.60%`** *(n=500)* | `1,162` base items across `4,329` rotated rows |
+| **`MMStar`** (`val`, `1,500`) | Bilingual-Safe MCQ (`Gen` / `LP`) | **`29.07%`** (`Gen`) / `27.07%` (`LP`) | `29.87%` → **`29.07%`** *(Full)* | `Coarse 35.6%`, `Logical 32.0%`, `Math 30.8%`, `Sci&Tech 30.4%`, `Instance 26.8%`, `Fine-grained 18.8%` |
 
-| Deployment Mode | `C-Eval` (8-subj val, `n=195`) | `ARC-Easy` (val, `n=500`) | `HellaSwag` (val, `n=500`) | Open-Ended Pure-Text Behavior |
-| :--- | :---: | :---: | :---: | :--- |
-| **Adapter Mode (`LoRA-OFF` on text)** | **`24.10%` (Exact Base)** | **`41.00%` (Exact Base)** | **`32.80%` (Exact Base)** | **100% Bit-Exact Base (`0.000000` logit diff)** |
-| **Merged Single-File (`model_merged`)** | `29.74%` *(+5.64%)* | `46.80%` *(+5.80%)* | `35.80%` *(+3.00%)* | Multiple-choice preserved; open-ended replies slightly shorter due to VQA brevity prior |
+### 2. Pure-Text Retention (`7,194` Questions: Official Base vs Full-SFT vs `v1.0-preview`)
+
+| Deployment / Training Mode | `C-Eval` All 52 Subj (`1,346`)<br/>*Option-LL / Letter-Logit* | `ARC-Easy` Full Test (`2,376`) | `ARC-Challenge` Full Test (`1,172`) | `HellaSwag` Val (`2,000`) | **`GSM8K` Math CoT (`300`)** | Open-Ended & Refusal Behavior |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Official Base (`= LoRA-OFF`)** | **`29.64%`** / `24.15%` | `42.51%` | `29.35%` | `29.80%` | `39.33%` | **100% Bit-Exact Base (`0.000000` logit diff)** |
+| *Ref: `v1.0` Full-SFT (`step 1,580`)* | `28.90%` / `32.62%` | `45.92%` | `30.46%` | `31.90%` | `31.00%` *(`-8.33%`)* | CoT degraded & 2029 Olympics refusal lost |
+| **Merged Single-File (`model_merged`)** | **`29.12%`** / `25.78%` | **`44.49%`** *(+1.98%)* | **`30.20%`** *(+0.85%)* | **`32.50%`** *(+2.70%)* | **`43.33%`** *(+4.00%)* | **Reasoning & refusal preserved**; open-ended replies slightly more concise |
 
 ---
 
@@ -136,8 +139,8 @@ python train_vlm.py --stage v1_0_lora --llm-lora-r 32 --llm-lora-alpha 32 --llm-
 
 ## Known Limitations & `v1.1` Roadmap
 
-1. **`OCRBench` Tail Subtasks (`KIE` & `HMER`)**: Trained for `1.0 epoch` on `~590K` SFT samples; regular/scene text (`0–200`) reaches `56.0%` and scene/doc VQA (`301–600`) reaches `38.3%`, while unseen handwritten LaTeX math (`HMER`, `0.0%`) and English receipt `KIE` (`9.3%`) lower the full-1,000 average to `27.1%`.
-2. **Dense Document / Chart Gap & `r=32` Rank Contention**: `DocVQA (26.0%)` and `ChartQA (24.5%)` remain below multi-million-sample baselines, and heavy OCR/English-doc shards competed with general Chinese VQA inside `r=32` (`MMBench-CN 30.4%`).
+1. **`OCRBench` Tail Subtasks (`KIE`, `HMER` & Random Strings)**: Trained for `1.0 epoch` on `~590K` SFT samples; regular/artistic/handwritten scene text (`66.0% / 64.0% / 44.0%`) and scene VQA (`43.0%`) are solid, while unseen handwritten LaTeX math (`HMER`, `0.0%`), receipt `KIE` (`8.5%`), and non-semantic/long-digit strings (`14.0%–16.0%`) lower the full-1,000 average to `27.30%`.
+2. **Dense Document Resolution & `CircularEval` Position Bias**: Full-split `DocVQA ANLS (32.88%)` and `ChartQA (43.12%)` improve `5×–6×` over `v0.1` (`6.54% / 7.50%`) yet remain below multi-million-sample `0.5B` baselines; on `MMBench-CN`, single-pass accuracy reaches `39.34%` while strict `4× CircularEval` drops to `13.60%` due to sub-billion option-position bias.
 3. **Single-Image Input Protocol**: Currently places a single image prefix per turn; simultaneous multi-image interleaving (`<|img_start|>/<|img_end|>`) and native **MNN C++ / INT4 (`llm.mnn` + `visual.mnn`)** mobile bundles are scheduled for **`v1.1`**.
 
 ## License
