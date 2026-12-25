@@ -25,6 +25,7 @@ Beyond model weights, this repository provides a **fully reproducible, single-GP
 - **Two Ready-to-Run MNN Mobile Packages + Zero-Patch `MNNLLMChat` iOS Client ([`ios/MNNLLMChat/`](ios/MNNLLMChat/))**:
   - `mnn/int8_512/` (`~401 MB`, recommended): High-precision bilingual OCR, code logs & Markdown tables (`0.26s–0.37s` short visual QA, `~1,500+ tok/s` prefill, `96–126 tok/s` decode on iPhone 17 Pro).
   - `mnn/int4_384/` (`~258 MB`, ultra-compact + 4 separable visual buckets): `0.29s` end-to-end camera QA (`218 tok/s` decode) in `579 MB` physical RAM.
+  - `gguf/` (`llama.cpp` `libmtmd`, `~315 MB`): `MNN-Pocket-0.3B-VL-Q4_K_M.gguf` (`223 MB`) + `mmproj-MNN-Pocket-0.3B-VL-Q8_0.gguf` (`92 MB`, native dynamic aspect-ratio `NaFlex`, `clip.projector_type = pocketvl`).
 - **Native Aspect-Ratio `NaFlex-AnyRes` + `2×2` Pixel Shuffle**: Preserves 9:16 mobile screenshots, 16:9 terminals, and portrait documents without aspect-ratio distortion, grouping `576` vs `1024`-patch tiles into separate ViT buckets (~3× ViT self-attention FLOPs saved) with learnable 2D `image_newline` and `tile_sep` tokens.
 - **Deterministic `.npz` Byte-Offset Tar Index (`tar_index_dataset.py`) & 5-Gate Verification (`verify_training_gates.py`)**: Scans WebDataset `.tar` shards once into an `O(1) seek+read` offset table (`0.000%` duplicate samples across chunked `--resume` restarts), guarded by 5 executable pre-training assertions.
 
