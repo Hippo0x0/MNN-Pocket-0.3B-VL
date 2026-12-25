@@ -1,0 +1,7 @@
+build/
+MNN.framework/
+MNNLLMiOS/LocalModel/MNN-Pocket-0.3B-VL/*.mnn
+MNNLLMiOS/LocalModel/MNN-Pocket-0.3B-VL/*.mnn.*
+MNNLLMiOS/LocalModel/MNN-Pocket-0.3B-VL/*.bin
+MNNLLMiOS/LocalModel/MNN-Pocket-0.3B-VL/*.mtok
+MNNLLMiOS/LocalModel/MNN-Pocket-0.3B-VL/config.json

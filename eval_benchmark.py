@@ -479,6 +479,18 @@ def rescore_predictions_jsonl(jsonl_path: Path) -> dict:
                 "anls": round(100.0 * sum(sc) / n, 2),
                 "anls_raw_punct": round(100.0 * sum(sc_raw) / n, 2),
             }
+        elif task == "infovqa":
+            sc = [score_docvqa_anls(r["prediction"], r["ground_truth"], strip_sentence_period=True) for r in rows]
+            sc_raw = [score_docvqa_anls(r["prediction"], r["ground_truth"], strip_sentence_period=False) for r in rows]
+            summary[task] = {
+                "n": n,
+                "anls": round(100.0 * sum(sc) / n, 2),
+                "anls_raw_punct": round(100.0 * sum(sc_raw) / n, 2),
+            }
+        elif task == "ai2d":
+            gen_ok = sum(int(extract_choice_letter(r["prediction"], tuple(r.get("valid_letters") or ("A", "B", "C", "D"))) == r["ground_truth"][0]) for r in rows)
+            lp_ok = sum(int(r.get("lp_prediction") == r["ground_truth"][0]) for r in rows)
+            summary[task] = {"n": n, "lp_acc": round(100.0 * lp_ok / n, 2), "gen_acc": round(100.0 * gen_ok / n, 2)}
     return summary
 
 
@@ -513,8 +525,73 @@ def _build_inputs_embeds(vlm, tok, img_proc, image: Image.Image, prompt: str, de
     chat = f"<|im_start|>user\n{prompt.strip()}<|im_end|>\n<|im_start|>assistant\n"
     input_ids = torch.tensor([tok.encode(chat, add_special_tokens=False)], dtype=torch.long, device=device)
     txt_embeds = vlm.llm.get_input_embeddings()(input_ids)
-    ve = encode_single_image_embeds(vlm, img_proc, pil_im, device, max_num_patches=max_patches)
+    is_mps = device.type == "mps"
+    for attempt in range(3 if is_mps else 1):
+        ve = encode_single_image_embeds(vlm, img_proc, pil_im, device, max_num_patches=max_patches)
+        if not is_mps or torch.isfinite(ve).all():
+            return torch.cat([ve, txt_embeds], dim=1)
+        print(
+            f"  [MPSGuard] non-finite visual_embeds detected (vision/projector NaN); flushing MPS cache & re-encoding ({attempt + 1}/2)",
+            flush=True,
+        )
+        torch.mps.empty_cache()
+        torch.mps.synchronize()
     return torch.cat([ve, txt_embeds], dim=1)
+
+
+_MPS_GEN_CALLS = 0
+
+
+def _mps_safe_generate(
+    vlm,
+    tok,
+    inputs_embeds: torch.Tensor,
+    attn_mask: torch.Tensor,
+    device: torch.device,
+    *,
+    max_new_tokens: int,
+    max_retries: int = 2,
+    rebuild_embeds_fn=None,
+) -> str:
+    """Run greedy generate() with Apple MPS bf16 sync + token-0 ('!!!!!') glitch retry guard."""
+    global _MPS_GEN_CALLS
+    is_mps = device.type == "mps"
+    gen_txt = ""
+    for attempt in range(max_retries + 1):
+        if is_mps:
+            torch.mps.synchronize()
+        gen_ids = vlm.llm.generate(
+            inputs_embeds=inputs_embeds,
+            attention_mask=attn_mask,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            repetition_penalty=1.0,
+            eos_token_id=tok.eos_token_id,
+            pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,
+            use_cache=True,
+        )
+        if is_mps:
+            torch.mps.synchronize()
+        ids = gen_ids[0].tolist()
+        gen_txt = tok.decode(ids, skip_special_tokens=True).strip()
+        if not is_mps or (ids.count(0) < 5 and "!!!!!" not in gen_txt):
+            break
+        if attempt < max_retries:
+            finite_ie = bool(torch.isfinite(inputs_embeds).all().item())
+            print(
+                f"  [MPSGuard] token-0 ('!!!!!') glitch detected (inputs_embeds finite={finite_ie}); flushing MPS cache & retrying ({attempt + 1}/{max_retries})",
+                flush=True,
+            )
+            torch.mps.empty_cache()
+            torch.mps.synchronize()
+            if rebuild_embeds_fn is not None:
+                inputs_embeds = rebuild_embeds_fn()
+                attn_mask = torch.ones((1, inputs_embeds.shape[1]), dtype=torch.long, device=device)
+    if is_mps:
+        _MPS_GEN_CALLS += 1
+        if _MPS_GEN_CALLS % 25 == 0:
+            torch.mps.empty_cache()
+    return gen_txt
 
 
 @torch.no_grad()
@@ -524,7 +601,8 @@ def score_and_generate_mcq(
     """Single image-encoding pass returning BOTH first-token choice LP prediction and greedy generated text."""
     if getattr(vlm, "llm_lora_r", 0) > 0:
         vlm.set_lora_enabled(True)
-    inputs_embeds = _build_inputs_embeds(vlm, tok, img_proc, image, prompt, device, max_patches)
+    rebuild = lambda: _build_inputs_embeds(vlm, tok, img_proc, image, prompt, device, max_patches)
+    inputs_embeds = rebuild()
     attn_mask = torch.ones((1, inputs_embeds.shape[1]), dtype=torch.long, device=device)
     logits = vlm.llm(inputs_embeds=inputs_embeds, attention_mask=attn_mask, use_cache=False).logits[0, -1].float()
     log_probs = F.log_softmax(logits, dim=-1)
@@ -534,17 +612,9 @@ def score_and_generate_mcq(
         lp = log_probs[tid].item()
         if lp > best_lp:
             best_lp, best_c = lp, c
-    gen_ids = vlm.llm.generate(
-        inputs_embeds=inputs_embeds,
-        attention_mask=attn_mask,
-        max_new_tokens=max_new_tokens,
-        do_sample=False,
-        repetition_penalty=1.0,
-        eos_token_id=tok.eos_token_id,
-        pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,
-        use_cache=True,
+    gen_txt = _mps_safe_generate(
+        vlm, tok, inputs_embeds, attn_mask, device, max_new_tokens=max_new_tokens, rebuild_embeds_fn=rebuild
     )
-    gen_txt = tok.decode(gen_ids[0].tolist(), skip_special_tokens=True).strip()
     return best_c, gen_txt
 
 
@@ -552,19 +622,12 @@ def score_and_generate_mcq(
 def generate_short(vlm, tok, img_proc, image: Image.Image, prompt: str, device, max_patches: int, max_new_tokens: int = 32) -> str:
     if getattr(vlm, "llm_lora_r", 0) > 0:
         vlm.set_lora_enabled(True)
-    inputs_embeds = _build_inputs_embeds(vlm, tok, img_proc, image, prompt, device, max_patches)
+    rebuild = lambda: _build_inputs_embeds(vlm, tok, img_proc, image, prompt, device, max_patches)
+    inputs_embeds = rebuild()
     attn_mask = torch.ones((1, inputs_embeds.shape[1]), dtype=torch.long, device=device)
-    gen_ids = vlm.llm.generate(
-        inputs_embeds=inputs_embeds,
-        attention_mask=attn_mask,
-        max_new_tokens=max_new_tokens,
-        do_sample=False,
-        repetition_penalty=1.0,
-        eos_token_id=tok.eos_token_id,
-        pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,
-        use_cache=True,
+    return _mps_safe_generate(
+        vlm, tok, inputs_embeds, attn_mask, device, max_new_tokens=max_new_tokens, rebuild_embeds_fn=rebuild
     )
-    return tok.decode(gen_ids[0].tolist(), skip_special_tokens=True).strip()
 
 
 @torch.no_grad()
@@ -929,6 +992,87 @@ def eval_docvqa(vlm, tok, img_proc, device, max_samples: int, max_patches: int, 
     }
 
 
+def eval_infovqa(vlm, tok, img_proc, device, max_samples: int, max_patches: int, sampling: str = "stratified", seed: int = 42, pred_fp=None) -> dict:
+    """Evaluates InfographicVQA (validation split) using official ANLS metric."""
+    ds = load_eval_split_cached("lmms-lab/DocVQA", "InfographicVQA/validation-")
+    chosen = select_deterministic_indices(len(ds), max_samples, sampling, seed)
+    indices = sorted(chosen) if chosen is not None else list(range(len(ds)))
+    anls_sum = anls_raw_sum = 0.0
+    n = 0
+    t0 = time.time()
+    for idx in indices:
+        row = ds[idx]
+        q = f"{row['question'].strip()}\nAnswer ONLY with the exact span from the infographic."
+        ans_list = [str(a) for a in (row.get("answers") or []) if str(a).strip()]
+        qid = row.get("questionId", idx)
+        pred = generate_short(vlm, tok, img_proc, row["image"], q, device, max_patches, max_new_tokens=32)
+        sc = score_docvqa_anls(pred, ans_list, strip_sentence_period=True)
+        sc_raw = score_docvqa_anls(pred, ans_list, strip_sentence_period=False)
+        anls_sum += sc
+        anls_raw_sum += sc_raw
+        n += 1
+        _write_pred_record(pred_fp, {
+            "task": "infovqa", "sample_idx": idx, "question_id": qid,
+            "question": q, "prediction": pred, "ground_truth": ans_list, "score": sc, "score_raw_punct": sc_raw,
+        })
+        if n % 25 == 0:
+            gc.collect()
+            if device.type == "mps":
+                torch.mps.empty_cache()
+            print(f"  [InfoVQA] {n}/{len(indices)} | official_ANLS={100*anls_sum/n:.2f}% (raw_punct={100*anls_raw_sum/n:.2f}%)", flush=True)
+    return {
+        "n": n,
+        "sampling": "full" if chosen is None else sampling,
+        "anls": round(100.0 * anls_sum / max(n, 1), 2),
+        "anls_raw_punct": round(100.0 * anls_raw_sum / max(n, 1), 2),
+        "sec": round(time.time() - t0, 1),
+    }
+
+
+def eval_ai2d(vlm, tok, img_proc, device, max_samples: int, max_patches: int, sampling: str = "stratified", seed: int = 42, pred_fp=None) -> dict:
+    """Evaluates AI2D (test split) reporting both first-token LP and greedy Gen accuracy."""
+    ds = load_eval_split_cached("lmms-lab/ai2d", "data/test-")
+    chosen = select_deterministic_indices(len(ds), max_samples, sampling, seed)
+    indices = sorted(chosen) if chosen is not None else list(range(len(ds)))
+    letters_all = ["A", "B", "C", "D", "E", "F"]
+    lp_ok = gen_ok = n = 0
+    t0 = time.time()
+    for idx in indices:
+        row = ds[idx]
+        opts = list(row.get("options") or [])
+        valid_letters = letters_all[: len(opts)] if opts else ["A", "B", "C", "D"]
+        opt_lines = "\n".join(f"{ltr}. {opt}" for ltr, opt in zip(valid_letters, opts))
+        q = f"{str(row['question']).strip()}\n{opt_lines}\nAnswer with a single letter ({', '.join(valid_letters)})."
+        raw_ans = str(row["answer"]).strip().upper()
+        if raw_ans.isdigit() and int(raw_ans) < len(valid_letters):
+            gt = valid_letters[int(raw_ans)]
+        else:
+            gt = raw_ans[:1]
+        pred_lp, raw_gen = score_and_generate_mcq(vlm, tok, img_proc, row["image"], q, valid_letters, device, max_patches, max_new_tokens=12)
+        pred_gen = extract_choice_letter(raw_gen, tuple(valid_letters))
+        hit_lp = int(pred_lp == gt)
+        hit_gen = int(pred_gen == gt)
+        lp_ok += hit_lp
+        gen_ok += hit_gen
+        n += 1
+        _write_pred_record(pred_fp, {
+            "task": "ai2d", "sample_idx": idx, "question_id": idx,
+            "question": q, "prediction": raw_gen, "parsed_choice": pred_gen, "lp_prediction": pred_lp,
+            "ground_truth": [gt], "valid_letters": valid_letters, "score": hit_gen, "lp_score": hit_lp,
+        })
+        if n % 25 == 0:
+            if device.type == "mps":
+                torch.mps.empty_cache()
+            print(f"  [AI2D] {n}/{len(indices)} | lp_acc={100*lp_ok/n:.2f}% gen_acc={100*gen_ok/n:.2f}%", flush=True)
+    return {
+        "n": n,
+        "sampling": "full" if chosen is None else sampling,
+        "lp_acc": round(100.0 * lp_ok / max(n, 1), 2),
+        "gen_acc": round(100.0 * gen_ok / max(n, 1), 2),
+        "sec": round(time.time() - t0, 1),
+    }
+
+
 def main() -> None:
     _here = Path(__file__).resolve().parent
     _default_ckpt = (
@@ -944,6 +1088,8 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-patches", type=int, default=1024)
     p.add_argument("--device", type=str, default="auto")
+    _default_vdir = str(_here / "checkpoints/rank_compare") if (_here / "checkpoints/rank_compare/config.json").exists() else ""
+    p.add_argument("--vision-config-dir", type=str, default=_default_vdir, help="Local SigLIP2 config/processor dir to skip downloading base vision weights")
     p.add_argument("--out", type=str, default="", help="Summary JSON path (also saves <out_stem>.predictions.jsonl)")
     p.add_argument("--predictions-jsonl", type=str, default="", help="Explicit path for per-item predictions JSONL")
     p.add_argument("--resume", action="store_true", help="Keep already completed tasks in --out and append to .predictions.jsonl")
@@ -960,7 +1106,8 @@ def main() -> None:
 
     _, load_pocket_vlm, pick_device = _lazy_chat_imports()
     device = pick_device(args.device)
-    vlm, tok, img_proc = load_pocket_vlm(Path(args.ckpt), device)
+    vdir = Path(args.vision_config_dir) if args.vision_config_dir else None
+    vlm, tok, img_proc = load_pocket_vlm(Path(args.ckpt), device, vision_config_dir=vdir)
 
     jsonl_path_str = args.predictions_jsonl
     if not jsonl_path_str:
@@ -982,6 +1129,8 @@ def main() -> None:
         "textvqa": eval_textvqa,
         "chartqa": eval_chartqa,
         "docvqa": eval_docvqa,
+        "infovqa": eval_infovqa,
+        "ai2d": eval_ai2d,
     }
     existing_tasks: dict = {}
     if args.resume and args.out and Path(args.out).exists():

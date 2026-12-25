@@ -137,7 +137,7 @@ def _load_ckpt_dict(ckpt_path: Path) -> dict:
     return torch.load(ckpt_path, map_location="cpu", weights_only=False)
 
 
-def load_pocket_vlm(ckpt_path: Path, device: torch.device) -> tuple[Pocket03BVLM, AutoTokenizer, AutoImageProcessor]:
+def load_pocket_vlm(ckpt_path: Path, device: torch.device, *, vision_config_dir: Optional[Path] = None) -> tuple[Pocket03BVLM, AutoTokenizer, AutoImageProcessor]:
     dtype = torch.bfloat16 if device.type in ("cuda", "mps") else torch.float32
     print(f"Loading {ckpt_path} on {device} ({dtype})...", flush=True)
     ckpt = _load_ckpt_dict(ckpt_path)
@@ -151,7 +151,21 @@ def load_pocket_vlm(ckpt_path: Path, device: torch.device) -> tuple[Pocket03BVLM
     lora_r = int(ckpt.get("llm_lora_r", 0) or 0)
     lora_alpha = float(ckpt.get("llm_lora_alpha", 32.0) or 32.0)
 
+    rank_pattern = None
+    if "llm_lora" in ckpt and lora_r > 0:
+        rank_pattern = {key.removesuffix(".lora_A"): val.shape[0]
+                        for key, val in ckpt["llm_lora"].items() if key.endswith(".lora_A")}
+    vision = None
+    if vision_config_dir is not None:
+        # A full-tower checkpoint needs only the backbone config and processor.
+        from transformers import Siglip2VisionConfig, Siglip2VisionModel
+        vision = Siglip2VisionModel(Siglip2VisionConfig.from_pretrained(vision_config_dir))
+        missing = {k for k in vision.state_dict() if not k.startswith("head.")} - set(ckpt.get("vision_unfrozen", {}))
+        if missing:
+            raise ValueError(f"Incomplete tower: {len(missing)} missing tensors")
     vlm = Pocket03BVLM(
+        vision_model=vision,
+        rank_pattern=rank_pattern,
         llm_model_id=llm_id,
         vision_model_id=vis_id,
         scale_factor=scale,
@@ -164,7 +178,8 @@ def load_pocket_vlm(ckpt_path: Path, device: torch.device) -> tuple[Pocket03BVLM
     if "llm_lora" in ckpt and lora_r > 0:
         missing_l, unexp_l = vlm.load_lora_state_dict(ckpt["llm_lora"])
         assert not missing_l and not unexp_l, f"LoRA load mismatch: missing={missing_l}, unexpected={unexp_l}"
-        print(f"Loaded {len(ckpt['llm_lora'])} LLM LoRA tensors (r={lora_r}, alpha={lora_alpha}; pure-text uses 100% untouched base LLM).", flush=True)
+        ranks = sorted(set(rank_pattern.values()))
+        print(f"Loaded {len(ckpt['llm_lora'])} LoRA tensors, ranks={ranks}, scale={lora_alpha/lora_r:g}.", flush=True)
     elif "llm" in ckpt:
         vlm.llm.load_state_dict(ckpt["llm"], strict=True)
     if "vision_unfrozen" in ckpt:
@@ -183,7 +198,7 @@ def load_pocket_vlm(ckpt_path: Path, device: torch.device) -> tuple[Pocket03BVLM
     vlm._default_anyres = bool(str(ckpt.get("anyres", "")).lower() == "true" or use_newline)
 
     tok = AutoTokenizer.from_pretrained(llm_id)
-    img_proc = AutoImageProcessor.from_pretrained(vis_id)
+    img_proc = AutoImageProcessor.from_pretrained(vision_config_dir or vis_id)
     print(f"Ready! stage={ckpt.get('stage')} step={ckpt.get('step')} lora_r={lora_r} newline={use_newline} anyres={vlm._default_anyres}", flush=True)
     return vlm, tok, img_proc
 
@@ -237,12 +252,19 @@ def generate_reply(
     if vlm.llm_lora_r > 0:
         # Pure-text runs 100% untouched official base LLM (0% degradation); multimodal activates LoRA!
         vlm.set_lora_enabled(image_path is not None)
+    is_mps = device.type == "mps"
     if image_path is not None:
         im = Image.open(image_path).convert("RGB")
         w, h = im.size
         use_anyres = getattr(vlm, "_default_anyres", False) if enable_anyres is None else enable_anyres
         grid = choose_anyres_grid(w, h) if use_anyres else None
-        ve = encode_single_image_embeds(vlm, img_proc, im, device, max_num_patches=max_num_patches, enable_anyres=enable_anyres)
+        for enc_try in range(3 if is_mps else 1):
+            ve = encode_single_image_embeds(vlm, img_proc, im, device, max_num_patches=max_num_patches, enable_anyres=enable_anyres)
+            if not is_mps or torch.isfinite(ve).all():
+                break
+            print(f"[MPSGuard] non-finite visual_embeds detected; flushing MPS cache & re-encoding ({enc_try + 1}/2)", flush=True)
+            torch.mps.empty_cache()
+            torch.mps.synchronize()
         print(f"[Visual] {w}x{h} | anyres_grid={grid or 'single'} | visual_tokens={ve.shape[1]}", flush=True)
         inputs_embeds = torch.cat([ve, txt_embeds], dim=1)
     else:
@@ -265,23 +287,37 @@ def generate_reply(
                 exempt_token_ids=exempt_ids,
             )
         )
+    is_mps = device.type == "mps"
     t0 = time.perf_counter()
-    gen_ids = vlm.llm.generate(
-        inputs_embeds=inputs_embeds,
-        attention_mask=attn_mask,
-        max_new_tokens=max_new_tokens,
-        do_sample=(temperature > 0),
-        temperature=(temperature if temperature > 0 else None),
-        top_p=0.9 if temperature > 0 else None,
-        repetition_penalty=1.0,
-        logits_processor=logits_processors if len(logits_processors) > 0 else None,
-        eos_token_id=tok.eos_token_id,
-        pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,
-        use_cache=True,
-    )
+    out_ids: list[int] = []
+    text = ""
+    for attempt in range(2 if is_mps else 1):
+        if is_mps:
+            torch.mps.synchronize()
+        gen_ids = vlm.llm.generate(
+            inputs_embeds=inputs_embeds,
+            attention_mask=attn_mask,
+            max_new_tokens=max_new_tokens,
+            do_sample=(temperature > 0),
+            temperature=(temperature if temperature > 0 else None),
+            top_p=0.9 if temperature > 0 else None,
+            repetition_penalty=1.0,
+            logits_processor=logits_processors if len(logits_processors) > 0 else None,
+            eos_token_id=tok.eos_token_id,
+            pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,
+            use_cache=True,
+        )
+        if is_mps:
+            torch.mps.synchronize()
+        out_ids = gen_ids[0].tolist()
+        text = tok.decode(out_ids, skip_special_tokens=True).strip()
+        if not is_mps or (out_ids.count(0) < 5 and "!!!!!" not in text):
+            break
+        if attempt == 0:
+            print("[MPSGuard] token-0 ('!!!!!') glitch detected; flushing MPS cache & retrying...", flush=True)
+            torch.mps.empty_cache()
+            torch.mps.synchronize()
     dt = max(1e-6, time.perf_counter() - t0)
-    out_ids = gen_ids[0].tolist()
-    text = tok.decode(out_ids, skip_special_tokens=True).strip()
     return text, len(out_ids), len(out_ids) / dt
 
 
@@ -290,10 +326,11 @@ def main() -> None:
     _default_ckpt = (
         str(_here / "model.safetensors")
         if (_here / "model.safetensors").exists()
-        else str(_here / "checkpoints/v1_0_lora/best_pocket_vl_v1_0_lora_bf16.pt")
+        else "llm/pocket-0.3B-vl/checkpoints/v1_0_lora/best_pocket_vl_v1_0_lora_step4610_bf16.pt"
     )
     p = argparse.ArgumentParser(description="Local MNN-Pocket-0.3B-VL Chat CLI")
     p.add_argument("--ckpt", type=str, default=_default_ckpt)
+    p.add_argument("--vision-config", type=Path, help="Local SigLIP2 config + processor for full vision checkpoints")
     p.add_argument("--image", type=str, default="")
     p.add_argument("--prompt", type=str, default="")
     p.add_argument("--max-patches", type=int, default=1024)
@@ -305,7 +342,7 @@ def main() -> None:
     args = p.parse_args()
 
     device = pick_device(args.device)
-    vlm, tok, img_proc = load_pocket_vlm(Path(args.ckpt), device)
+    vlm, tok, img_proc = load_pocket_vlm(Path(args.ckpt), device, vision_config_dir=args.vision_config)
 
     if args.prompt:
         img = Path(args.image) if args.image else None

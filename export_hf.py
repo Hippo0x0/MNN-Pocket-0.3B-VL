@@ -32,20 +32,14 @@ def export_pt_to_safetensors(
         if merge_lora:
             import sys
             sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from vlm_model import Pocket03BVLM
+            from chat_vlm import load_pocket_vlm
 
-            llm_id = str(ckpt.get("llm_model_id", "taobao-mnn/MNN-Pocket-0.3B"))
-            vis_id = str(ckpt.get("vision_model_id", "google/siglip2-base-patch16-naflex"))
-            vlm = Pocket03BVLM(
-                llm_model_id=llm_id,
-                vision_model_id=vis_id,
-                torch_dtype=torch.bfloat16,
-                use_image_newline=bool(ckpt.get("use_image_newline", False)),
-                llm_lora_r=lora_r,
-                llm_lora_alpha=lora_alpha,
+            vis_cfg = Path(__file__).resolve().parent / "checkpoints/rank_compare"
+            vlm, _, _ = load_pocket_vlm(
+                pt_path,
+                torch.device("cpu"),
+                vision_config_dir=vis_cfg if vis_cfg.is_dir() else None,
             )
-            missing_l, unexp_l = vlm.load_lora_state_dict(ckpt["llm_lora"])
-            assert not missing_l and not unexp_l, f"LoRA merge export mismatch: {missing_l}, {unexp_l}"
             vlm.merge_lora_weights()
             seen_ptrs: dict[int, str] = {}
             for k, v in vlm.llm.state_dict().items():

@@ -174,6 +174,7 @@ class Pocket03BVLM(nn.Module):
         llm_lora_dropout: float = 0.0,
         vision_model: Optional[nn.Module] = None,
         llm_model: Optional[nn.Module] = None,
+        rank_pattern: Optional[dict[str, int]] = None,
     ) -> None:
         super().__init__()
         self.llm_model_id = llm_model_id
@@ -217,7 +218,7 @@ class Pocket03BVLM(nn.Module):
             use_image_newline=use_image_newline,
         ).to(dtype=torch_dtype)
         if self.llm_lora_r > 0:
-            self.attach_llm_lora(r=self.llm_lora_r, alpha=self.llm_lora_alpha, dropout=self.llm_lora_dropout)
+            self.attach_llm_lora(r=self.llm_lora_r, alpha=self.llm_lora_alpha, dropout=self.llm_lora_dropout, rank_pattern=rank_pattern)
 
     def attach_llm_lora(
         self,
@@ -225,6 +226,7 @@ class Pocket03BVLM(nn.Module):
         alpha: float = 64.0,
         dropout: float = 0.0,
         target_names: tuple[str, ...] = LORA_DEFAULT_TARGETS,
+        rank_pattern: Optional[dict[str, int]] = None,
     ) -> int:
         """Freeze base LLM weights and wrap target linear layers with LoRALinear adapters."""
         self.llm_lora_r = int(r)
@@ -232,13 +234,20 @@ class Pocket03BVLM(nn.Module):
         self.llm_lora_dropout = float(dropout)
         for p in self.llm.parameters():
             p.requires_grad = False
+        if rank_pattern is not None:
+            expected = {name for name, mod in self.llm.named_modules()
+                        if name.split(".")[-1] in target_names and isinstance(mod, nn.Linear)}
+            if set(rank_pattern) != expected or any(type(k) is not int or k < 1 for k in rank_pattern.values()):
+                raise ValueError("Expected one positive rank per targeted linear module")
         wrapped = 0
         for name, mod in list(self.llm.named_modules()):
             leaf = name.split(".")[-1]
             if leaf in target_names and isinstance(mod, nn.Linear):
                 parent_path = name.rsplit(".", 1)[0] if "." in name else ""
                 parent = self.llm.get_submodule(parent_path) if parent_path else self.llm
-                lora_mod = LoRALinear(mod, r=self.llm_lora_r, alpha=self.llm_lora_alpha, dropout=self.llm_lora_dropout)
+                k = r if rank_pattern is None else rank_pattern[name]
+                # Keep alpha / rank constant when the local rank changes.
+                lora_mod = LoRALinear(mod, r=k, alpha=alpha * k / r, dropout=dropout)
                 lora_mod.to(device=mod.weight.device)
                 setattr(parent, leaf, lora_mod)
                 wrapped += 1
@@ -340,10 +349,11 @@ class Pocket03BVLM(nn.Module):
             return {}
         flat_vis: list[Optional[torch.Tensor]] = [None] * total_tiles
         vis_dtype = next(self.vision.parameters()).dtype
+        nb = device.type == "cuda"
         for b in anyres_batch["buckets"]:
-            pv = b["pixel_values"].to(device=device, dtype=vis_dtype, non_blocking=True)
-            pam = b["pixel_attention_mask"].to(device=device, non_blocking=True)
-            ss = b["spatial_shapes"].to(device=device, non_blocking=True)
+            pv = b["pixel_values"].to(device=device, dtype=vis_dtype, non_blocking=nb)
+            pam = b["pixel_attention_mask"].to(device=device, non_blocking=nb)
+            ss = b["spatial_shapes"].to(device=device, non_blocking=nb)
             enc = self.encode_images(pv, pam, ss)
             for idx, feat in zip(b["order"], enc):
                 flat_vis[idx] = feat
