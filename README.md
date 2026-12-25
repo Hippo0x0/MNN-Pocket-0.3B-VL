@@ -156,8 +156,14 @@ python3 export_hf.py --ckpt checkpoints/v1_0_lora/soup_tail4_bf16.pt --out-dir .
 
 ## Known Limitations & Roadmap
 
-1. **Visual Token Compression (`2×2` vs `4×4`)**: `2×2` Pixel Shuffle (`144` tokens per `384²` tile) caps multi-tile patch budgets on ultra-dense A4 documents compared to `4×4` (`64` tokens/tile) models. Planned for **`v2.0`**.
+### Known Limitations (`v1.0`)
+1. **Visual Token Compression (`2×2` vs `4×4`)**: `2×2` Pixel Shuffle (`144` tokens per `384²` tile) caps multi-tile patch budgets on ultra-dense A4 documents compared to `4×4` (`64` tokens/tile) models.
 2. **`0.3B` Tail Boundaries**: Complex mathematical formula LaTeX (`OCRBench HMER 0.0%`), multi-step no-CoT arithmetic on `ChartQA-human` (`22.8%`), and `4× CircularEval` option-position bias (`23.75%` vs `47.24%` single-pass). On mobile MNN, prefer `mnn/int8_512/` (`~401 MB`) over `mnn/int4_384/` (`~258 MB`) when dense OCR accuracy is critical.
+
+### Roadmap (`v1.1` → `v2.0`)
+- **`v1.1` — Targeted Cosine Annealing (OCR / KIE / Chart Tail Boost)**: Low-LR targeted annealing over curated high-difficulty mixtures (`KIE` receipts & tilted waybills, `ChartQA-human` arithmetic/CoT, `DocVQA` fine print, `HMER` mathematical formulas, and 15-character digit strings) to close the OCR/document gap toward `SmolVLM2-256M` while preserving `0.00%` pure-text forgetting.
+- **`v2.0` — Stage-3 Architecture Upgrade (`4×4` Visual Compression & Multi-Image)**: Upgrade the projector from `2×2` to **`4×4` Pixel Shuffle (`64` tokens/tile, `2.25×` token reduction)** for higher-resolution multi-tile `NaFlex-AnyRes` documents under the same mobile latency/RAM budget, paired with a stronger on-device backbone and native multi-image `<|img_start|>/<|img_end|>` support.
+- **Mobile MNN Ecosystem**: Dynamic runtime aspect-ratio bucket switching (`384` / `512` / `288x512` / `512x288`) inside `MNNLLMChat` and Android `MNNLLMChat` parity.
 
 ## License
 
