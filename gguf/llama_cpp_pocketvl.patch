@@ -1,0 +1,177 @@
+diff --git a/convert_hf_to_gguf.py b/convert_hf_to_gguf.py
+index 5cff868..69e5196 100755
+--- a/convert_hf_to_gguf.py
++++ b/convert_hf_to_gguf.py
+@@ -1573,6 +1573,9 @@ class TextModel(ModelBase):
+         if chkhsh == "62f6fb0a6fd5098caeabb19b07a5c1099cafc8b9c40eab6ea89ece4ec02fbc57":
+             # ref: https://huggingface.co/sarvamai/sarvam-30b
+             res = "sarvam-moe"
++        if chkhsh == "f6c344bffb72447b13210f71a462971e1dd38c67b54346ebda1fd52d2844e91d":
++            # ref: https://huggingface.co/taobao-mnn/MNN-Pocket-0.3B
++            res = "qwen2"
+ 
+         if res is None:
+             logger.warning("\n")
+diff --git a/tools/mtmd/clip-impl.h b/tools/mtmd/clip-impl.h
+index c359851..8c85e54 100644
+--- a/tools/mtmd/clip-impl.h
++++ b/tools/mtmd/clip-impl.h
+@@ -348,6 +348,7 @@ enum projector_type {
+     PROJECTOR_TYPE_MINICPMV4_6,
+     PROJECTOR_TYPE_GRANITE_SPEECH,
+     PROJECTOR_TYPE_MIMOVL,
++    PROJECTOR_TYPE_POCKETVL,
+     PROJECTOR_TYPE_UNKNOWN,
+ };
+ 
+@@ -398,6 +399,7 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
+     { PROJECTOR_TYPE_MINICPMV4_6, "minicpmv4_6"},
+     { PROJECTOR_TYPE_GRANITE_SPEECH, "granite_speech"},
+     { PROJECTOR_TYPE_MIMOVL,     "mimovl"},
++    { PROJECTOR_TYPE_POCKETVL,   "pocketvl"},
+ };
+ 
+ static projector_type clip_projector_type_from_string(const std::string & str) {
+diff --git a/tools/mtmd/clip.cpp b/tools/mtmd/clip.cpp
+index 02f0982..9b16381 100644
+--- a/tools/mtmd/clip.cpp
++++ b/tools/mtmd/clip.cpp
+@@ -844,6 +844,7 @@ static ggml_cgraph * clip_image_build_graph(clip_ctx * ctx, const clip_image_f32
+         case PROJECTOR_TYPE_LFM2:
+         case PROJECTOR_TYPE_JANUS_PRO:
+         case PROJECTOR_TYPE_PHI4:
++        case PROJECTOR_TYPE_POCKETVL:
+             {
+                 builder = std::make_unique<clip_graph_siglip>(ctx, img);
+             } break;
+@@ -1291,6 +1292,16 @@ struct clip_model_loader {
+                         // ref: https://huggingface.co/LiquidAI/LFM2.5-VL-1.6B/blob/main/processor_config.json
+                         hparams.set_limit_image_tokens(64, 256);
+                     } break;
++                case PROJECTOR_TYPE_POCKETVL:
++                    {
++                        hparams.n_merge = 2;
++                        hparams.image_resize_algo = RESIZE_ALGO_BILINEAR;
++                        get_u32(KEY_PROJ_SCALE_FACTOR, hparams.n_merge, false);
++                        // SigLIP2-NaFlex: default up to 1024 patches (256 merged 2x2 tokens, e.g. 512x512)
++                        hparams.set_limit_image_tokens(64, 256);
++                        get_u32(KEY_IMAGE_MIN_PIXELS, hparams.image_min_pixels, false);
++                        get_u32(KEY_IMAGE_MAX_PIXELS, hparams.image_max_pixels, false);
++                    } break;
+                 case PROJECTOR_TYPE_PHI4:
+                     {
+                         hparams.n_merge = 1;
+@@ -2165,6 +2176,15 @@ struct clip_model_loader {
+                     model.mm_2_w = get_tensor(string_format(TN_LLAVA_PROJ, 2, "weight"));
+                     model.mm_2_b = get_tensor(string_format(TN_LLAVA_PROJ, 2, "bias"));
+                 } break;
++            case PROJECTOR_TYPE_POCKETVL:
++                {
++                    model.mm_1_w = get_tensor(string_format(TN_LLAVA_PROJ, 1, "weight"));
++                    model.mm_1_b = get_tensor(string_format(TN_LLAVA_PROJ, 1, "bias"));
++                    model.mm_2_w = get_tensor(string_format(TN_LLAVA_PROJ, 2, "weight"));
++                    model.mm_2_b = get_tensor(string_format(TN_LLAVA_PROJ, 2, "bias"));
++                    model.mm_soft_emb_norm_w = get_tensor(TN_MM_SOFT_EMB_N, false);
++                    model.image_newline = get_tensor(TN_IMAGE_NEWLINE, false);
++                } break;
+             case PROJECTOR_TYPE_KIMIVL:
+             case PROJECTOR_TYPE_PADDLEOCR:
+             case PROJECTOR_TYPE_KIMIK25:
+@@ -3198,6 +3218,14 @@ int clip_n_output_tokens(const struct clip_ctx * ctx, struct clip_image_f32 * im
+                 int y_patch = CLIP_ALIGN(img->ny, out_patch_size) / out_patch_size;
+                 n_patches = x_patch * y_patch;
+             } break;
++        case PROJECTOR_TYPE_POCKETVL:
++            {
++                // dynamic size with optional 2D image_newline appended at the end of every row
++                int out_patch_size = params.patch_size * ctx->model.hparams.n_merge;
++                int x_patch = CLIP_ALIGN(img->nx, out_patch_size) / out_patch_size;
++                int y_patch = CLIP_ALIGN(img->ny, out_patch_size) / out_patch_size;
++                n_patches = ctx->model.image_newline ? (x_patch + 1) * y_patch : x_patch * y_patch;
++            } break;
+         case PROJECTOR_TYPE_PADDLEOCR:
+         case PROJECTOR_TYPE_DOTS_OCR:
+             {
+@@ -3907,6 +3935,7 @@ bool clip_image_batch_encode(clip_ctx * ctx, const int n_threads, const clip_ima
+         case PROJECTOR_TYPE_GLMA:
+         case PROJECTOR_TYPE_ULTRAVOX:
+         case PROJECTOR_TYPE_LFM2:
++        case PROJECTOR_TYPE_POCKETVL:
+         case PROJECTOR_TYPE_VOXTRAL:
+         case PROJECTOR_TYPE_MERALION:
+         case PROJECTOR_TYPE_MUSIC_FLAMINGO:
+@@ -4239,6 +4268,7 @@ int clip_n_mmproj_embd(const struct clip_ctx * ctx) {
+             return ctx->model.mm_2_w->ne[1];
+         case PROJECTOR_TYPE_GLMA:
+         case PROJECTOR_TYPE_LFM2:
++        case PROJECTOR_TYPE_POCKETVL:
+         case PROJECTOR_TYPE_KIMIVL:
+         case PROJECTOR_TYPE_PADDLEOCR:
+         case PROJECTOR_TYPE_KIMIK25:
+diff --git a/tools/mtmd/models/siglip.cpp b/tools/mtmd/models/siglip.cpp
+index 7ef98ee..6118794 100644
+--- a/tools/mtmd/models/siglip.cpp
++++ b/tools/mtmd/models/siglip.cpp
+@@ -4,7 +4,7 @@ ggml_cgraph * clip_graph_siglip::build() {
+     ggml_tensor * inp = build_inp();
+ 
+     ggml_tensor * learned_pos_embd = model.position_embeddings;
+-    if (proj_type == PROJECTOR_TYPE_LFM2 || proj_type == PROJECTOR_TYPE_PHI4) {
++    if (proj_type == PROJECTOR_TYPE_LFM2 || proj_type == PROJECTOR_TYPE_PHI4 || proj_type == PROJECTOR_TYPE_POCKETVL) {
+         learned_pos_embd = resize_position_embeddings();
+     }
+ 
+@@ -83,6 +83,38 @@ ggml_cgraph * clip_graph_siglip::build() {
+             FFN_GELU,
+             -1);
+ 
++    } else if (proj_type == PROJECTOR_TYPE_POCKETVL) {
++        // Dynamic 2x2 pixel shuffle (pads odd H/W by 1, matching NaFlexPixelShuffleProjector)
++        const int scale_factor = model.hparams.n_merge;
++        cur = build_patch_merge_permute(cur, scale_factor);
++
++        // 2-layer GELU MLP (PyTorch nn.GELU() uses exact erf GELU)
++        cur = build_ffn(cur,
++            model.mm_1_w, model.mm_1_b,
++            nullptr, nullptr,
++            model.mm_2_w, model.mm_2_b,
++            FFN_GELU_ERF,
++            -1);
++
++        // Post-MLP RMSNorm (eps = 1e-6)
++        if (model.mm_soft_emb_norm_w) {
++            cur = ggml_rms_norm(ctx0, cur, 1e-6f);
++            cur = ggml_mul(ctx0, cur, model.mm_soft_emb_norm_w);
++        }
++
++        // Optional 2D row-end image_newline embedding appended after every row
++        if (model.image_newline) {
++            const int p_x             = CLIP_ALIGN(n_patches_x, scale_factor) / scale_factor;
++            const int p_y             = CLIP_ALIGN(n_patches_y, scale_factor) / scale_factor;
++            const int n_embd_text     = cur->ne[0];
++            const int n_tokens_output = (p_x + 1) * p_y;
++
++            ggml_tensor * grid2d = ggml_reshape_3d(ctx0, cur, n_embd_text, p_x, p_y);
++            ggml_tensor * nl     = ggml_repeat_4d(ctx0, model.image_newline, n_embd_text, 1, p_y, 1);
++            grid2d = ggml_concat(ctx0, grid2d, nl, 1);
++            cur    = ggml_cont_2d(ctx0, grid2d, n_embd_text, n_tokens_output);
++        }
++
+     } else {
+         GGML_ABORT("SigLIP: Unsupported projector type");
+     }
+diff --git a/tools/mtmd/mtmd.cpp b/tools/mtmd/mtmd.cpp
+index 1ab8a4c..6e01895 100644
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -445,6 +445,10 @@ struct mtmd_context {
+                 {
+                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(ctx_v);
+                 } break;
++            case PROJECTOR_TYPE_POCKETVL:
++                {
++                    image_preproc = std::make_unique<mtmd_image_preprocessor_dyn_size>(ctx_v);
++                } break;
+             case PROJECTOR_TYPE_LFM2:
+                 {
+                     // multi-tile:
