@@ -1119,7 +1119,7 @@ bool removeDirectorySafely(const std::string& path) {
                     }
                     
                     int current_size = 1;
-                    int max_new_tokens = pocket ? 128 : 999999;
+                    int max_new_tokens = pocket ? 256 : 999999;
                     
                     // Continue generation with precise token-by-token control
                     while (!blockSelf->_shouldStopInference.load() && 
@@ -1136,6 +1136,7 @@ bool removeDirectorySafely(const std::string& path) {
                     
                     if (pocket && !blockSelf->_shouldStopInference.load()) {
                         auto ctx = blockSelf->_llm->getContext();
+                        NSLog(@"[PocketTurnOutput] %@", [NSString stringWithUTF8String:ctx->generate_str.c_str()] ?: @"");
                         std::lock_guard<std::mutex> lock(blockSelf->_historyMutex);
                         blockSelf->_history.emplace_back("assistant", ctx->generate_str);
                     }
@@ -2572,7 +2573,7 @@ static TourCapture *gActiveTourCapture = nil;
 }
 - (void)frame:(NSTimer *)timer {
     double elapsed = CACurrentMediaTime()-self.start;
-    if (elapsed>=95 || self.window.windowScene.activationState==UISceneActivationStateBackground) {
+    if (elapsed>=180 || self.window.windowScene.activationState==UISceneActivationStateBackground) {
         [self stop];
         return;
     }

@@ -11,10 +11,10 @@ models:
 app_file: app.py
 pinned: false
 license: apache-2.0
-short_description: 412M Bilingual VLM (SigLIP2-NaFlex + MNN-Pocket-0.3B LoRA)
+short_description: 414M Bilingual VLM (SigLIP2-NaFlex + MNN-Pocket-0.3B LoRA)
 ---
 
-# MNN-Pocket-0.3B-VL (`v1.0-preview`) Interactive Demo
+# MNN-Pocket-0.3B-VL (`v1.0`) Interactive Demo
 
 Interactive Space for [`Hippo0x0/MNN-Pocket-0.3B-VL`](https://huggingface.co/Hippo0x0/MNN-Pocket-0.3B-VL) — a 100% Apache-2.0 bilingual (Chinese & English) Vision-Language Model extending [`taobao-mnn/MNN-Pocket-0.3B`](https://huggingface.co/taobao-mnn/MNN-Pocket-0.3B) with [`google/siglip2-base-patch16-naflex`](https://huggingface.co/google/siglip2-base-patch16-naflex) and Frozen-Base Conservative LoRA (`r=32, α=32`).
 

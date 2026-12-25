@@ -647,10 +647,10 @@ def _render_terminal_screen(fonts: FontPool, rng: random.Random) -> tuple[Image.
     fname = rng.choice(["train_vlm.py", "vlm_model.py", "eval_benchmark.py", "tar_index_dataset.py"])
     lineno = rng.randint(40, 520)
     lines = [
-        f"$ python3 {fname} --stage v1_0_lora --device cuda",
+        f"$ python3 llm/pocket-0.3B-vl/{fname} --stage v1_0_lora --device cuda",
         f"[Model] trainable=101.4M / 411.2M | fp32_master=True | lora_r=32",
-        f"[Step] step={step}/4610 | train_loss={loss} | nan_batches=0",
-        f"File \"/workspace/MNN-Pocket-0.3B-VL/{fname}\", line {lineno}, in run_step",
+        f"[Step] step={step}/4747 | train_loss={loss} | nan_batches=0",
+        f"File \"/content/algorithm/llm/pocket-0.3B-vl/{fname}\", line {lineno}, in run_step",
         f"RuntimeError: {err_code} (退出码: {rng.randint(1, 9)})",
     ]
     y = 84

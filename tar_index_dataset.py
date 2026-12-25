@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import tarfile
 import time
 from pathlib import Path
@@ -23,6 +24,17 @@ from typing import BinaryIO, Optional
 import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset, Sampler
+
+_DIRTY_WIKI_RE = re.compile(r"-\{|\}-|[（(]\s*[;；,，、\s]*[)）]")
+
+
+def has_dirty_wiki_markup(messages: list[dict]) -> bool:
+    """Detect raw MediaWiki variant syntax (`-{zh-tw:...}-`) or empty stripped parens (`（）`)."""
+    for m in messages:
+        txt = m.get("content") or ""
+        if _DIRTY_WIKI_RE.search(txt):
+            return True
+    return False
 
 
 def encode_chatml_safe(messages: list[dict], tok, max_text_len: int) -> tuple[list[int], list[int], int]:
@@ -89,12 +101,15 @@ def build_tar_index(
     max_text_len: int = 512,
     verbose: bool = True,
     exclude_sources: set[str] | None = None,
+    max_per_source: dict[str, int] | None = None,
+    filter_dirty_wiki: bool = False,
 ) -> dict:
     """Scan all `.tar` shards once, validate data contracts, and write a compact `.npz` byte-offset index."""
     t0 = time.perf_counter()
     shards_sorted = sorted(shards, key=lambda p: p.name)
     assert shards_sorted, "build_tar_index received empty shard list"
     excl = {s.strip() for s in (exclude_sources or set()) if s.strip()}
+    caps = {k.strip(): int(v) for k, v in (max_per_source or {}).items() if k.strip() and int(v) >= 0}
 
     shard_names = [p.name for p in shards_sorted]
     source_to_id: dict[str, int] = {}
@@ -113,6 +128,8 @@ def build_tar_index(
         "bad_json": 0,
         "zero_supervised_or_short": 0,
         "excluded_by_source": 0,
+        "capped_by_source": 0,
+        "dirty_markup": 0,
     }
     per_shard_counts: dict[str, int] = {}
     excluded_per_shard: dict[str, int] = {}
@@ -154,11 +171,6 @@ def build_tar_index(
                     else:
                         jpg_off, jpg_sz = 0, 0
 
-                    ids, _, sup = encode_chatml_safe(meta.get("messages") or [], tok, max_text_len)
-                    if sup < 1 or len(ids) < 4:
-                        dropped["zero_supervised_or_short"] += 1
-                        continue
-
                     raw_src = meta.get("source") or meta.get("dataset") or meta.get("task")
                     if not raw_src:
                         prefix = sp.name.split("_")[0]
@@ -167,6 +179,19 @@ def build_tar_index(
                     if excl and src_tag in excl:
                         dropped["excluded_by_source"] += 1
                         excl_in_shard += 1
+                        continue
+                    if caps and src_tag in caps and per_source_counts.get(src_tag, 0) >= caps[src_tag]:
+                        dropped["capped_by_source"] += 1
+                        excl_in_shard += 1
+                        continue
+                    if filter_dirty_wiki and src_tag.startswith("v11_zh_open_") and has_dirty_wiki_markup(meta.get("messages") or []):
+                        dropped["dirty_markup"] += 1
+                        excl_in_shard += 1
+                        continue
+
+                    ids, _, sup = encode_chatml_safe(meta.get("messages") or [], tok, max_text_len)
+                    if sup < 1 or len(ids) < 4:
+                        dropped["zero_supervised_or_short"] += 1
                         continue
                     if src_tag not in source_to_id:
                         source_to_id[src_tag] = len(source_names)
@@ -200,6 +225,8 @@ def build_tar_index(
         "valid_samples": len(arr_shard_id),
         "dropped": dropped,
         "excluded_sources": sorted(excl),
+        "max_per_source": caps,
+        "filter_dirty_wiki": bool(filter_dirty_wiki),
         "max_text_len": max_text_len,
         "sup_tokens_mean": round(float(sup_np.mean()), 2) if len(sup_np) else 0.0,
         "sup_tokens_p50": int(np.percentile(sup_np, 50)) if len(sup_np) else 0,

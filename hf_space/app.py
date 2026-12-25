@@ -27,6 +27,7 @@ def checkpoint_path() -> Path:
         return path
     for path in (
         HERE / "model.safetensors",
+        HERE / "checkpoints/hf_release_v1.0/model.safetensors",
         HERE / "checkpoints/hf_release_v1.0_preview/model.safetensors",
         HERE / "checkpoints/v1_0_lora/best_pocket_vl_v1_0_lora_step4610_bf16.pt",
     ):
@@ -99,9 +100,9 @@ def respond(image, prompt, mode, max_tokens=128, temperature=0.0):
 
 
 def build_demo():
-    with gr.Blocks(title="MNN-Pocket-0.3B-VL (v1.1) · 双语端侧视觉插件") as demo:
-        gr.Markdown("""# MNN-Pocket-0.3B-VL (`v1.1`) · 双语端侧视觉插件
-约 **412M** 参数（100% Apache-2.0，端侧 MNN INT4 仅 `~260 MB`）：`SigLIP2-Base-NaFlex (86M)` + `100% 冻结 MNN-Pocket-0.3B (310M)` + `LoRA (r=32, 12.65M)`。
+    with gr.Blocks(title="MNN-Pocket-0.3B-VL (v1.0) · 双语端侧视觉插件") as demo:
+        gr.Markdown("""# MNN-Pocket-0.3B-VL (`v1.0`) · 双语端侧视觉插件
+约 **414M** 参数（融合后 `399M`，100% Apache-2.0，端侧 MNN INT4 仅 `~258 MB` / INT8 `~401 MB`）：`SigLIP2-Base-NaFlex (85.84M)` + `Projector (3.56M)` + `100% 冻结 MNN-Pocket-0.3B (310M)` + `LoRA (r=32, 14.34M)`。
 
 - **看图模式**：支持印刷数学公式转 LaTeX、深色终端中英报错日志提取、开放词表中文表格转 Markdown、票据与自然场景问答；
 - **纯文本模式（LoRA OFF）**：一键卸下视觉 LoRA，严格 **`0.00%` 纯文本遗忘**（保留原版 `GSM8K 42.5%+` 数学与代码能力）。本页每次独立回答。"""
@@ -127,7 +128,7 @@ def build_demo():
             [str(HERE / "demo_cases/demo_v11_artistic_text.jpg"), "What artistic text is written on this neon sign?", VISION],
             [str(HERE / "demo_cases/demo_v11_blurry_waybill.jpg"), "请提取这张倾斜模糊快递单上的运单号、重量和地址。", VISION],
             [str(HERE / "demo_cases/demo_v11_receipt_kie.jpg"), "这家店的名字和发票号(NO)是什么？4x USB-C Cable 是多少钱，TOTAL 总金额是多少？", VISION],
-            [str(HERE / "demo_cases/demo_camera_dakota.jpg"), "What exact brand and text is printed below the lens on this blue camera?", VISION],
+            [str(HERE / "demo_cases/demo_camera_dakota.jpg"), "What brand is written on the top-left of this blue camera?", VISION],
             [None, "书店进了一批 240 本书，第一天卖了四分之一，第二天比第一天多卖 15 本，还剩多少本？请写出分步过程。", TEXT],
             [None, "2029年夏季奥运会的主办城市是哪里？", TEXT],
         ]

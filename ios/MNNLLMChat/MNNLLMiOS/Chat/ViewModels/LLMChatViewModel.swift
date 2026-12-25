@@ -509,11 +509,11 @@ final class LLMChatViewModel: ObservableObject, StreamingMessageProvider {
             ("demo_v11_artistic_text.jpg", "What artistic text is written on this neon sign?"),
             ("demo_v11_terminal_log.jpg", "请完整提取这张黑色终端截图里的全部4行日志原文。"),
             ("demo_v11_blurry_waybill.jpg", "请提取这张倾斜模糊快递单上的运单号、重量和地址。"),
-            ("demo_v11_receipt_kie.jpg", "这家店的名字和发票号(NO)是什么？"),
+            ("demo_v11_receipt_kie.jpg", "What store name and TOTAL amount are shown on this receipt?"),
+            ("demo_v11_receipt_kie.jpg", "图片里显示的客服联系电话是多少？"),
             ("demo_v11_zh_table.jpg", "请把图中的表格完整转换成 Markdown 表格输出。"),
-            ("demo_v11_formula_latex.jpg", "Transcribe the mathematical formula in this image into LaTeX."),
             ("demo_camera_dakota.jpg", "这台相机机身主体是什么颜色的？"),
-            ("", "What brand is printed below the lens?"),
+            ("", "What brand is written on the top-left of this camera?"),
             ("demo_baseball_22.jpg", "What sport is being played?"),
         ]
         for (idx, (file, question)) in turns.enumerated() {
@@ -532,7 +532,11 @@ final class LLMChatViewModel: ObservableObject, StreamingMessageProvider {
             }
         }
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        if record { StopPocketRecording() }
+        if record {
+            StopPocketRecording()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        print("[PocketTourComplete] All 9 turns finished.")
     }
 
     func getLLMRespsonse(draft: DraftMessage, sample: URL? = nil) {
@@ -788,6 +792,14 @@ final class LLMChatViewModel: ObservableObject, StreamingMessageProvider {
     }
 
     func setModelConfig() {
+        if ProcessInfo.processInfo.arguments.contains("--pocket-tour") {
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let customURL = docs
+                .appendingPathComponent("MNNConfigs")
+                .appendingPathComponent(URL(fileURLWithPath: modelInfo.localPath).lastPathComponent)
+                .appendingPathComponent("custom_config.json")
+            try? FileManager.default.removeItem(at: customURL)
+        }
         if let configStr = modelConfigManager.readConfigAsJSONString(), let llm = llm {
             llm.setConfigWithJSONString(configStr)
             llm.setVideoMaxFrames(modelConfigManager.readVideoMaxFrames())
