@@ -14,7 +14,7 @@ Running 100% offline on an **iPhone 17 Pro** (`MNN 3.6.2`, 4-thread CPU + SME2, 
 
 [Try the Hugging Face Space](https://huggingface.co/spaces/Hippo0x0/MNN-Pocket-0.3B-VL) · [Download PyTorch & MNN Weights](https://huggingface.co/Hippo0x0/MNN-Pocket-0.3B-VL) · [Build the Zero-Patch iOS App](ios/README.md) · [Reproducible Training Pipeline](#reproducible-training--verification-pipeline)
 
-Beyond model weights, this repository provides a **fully reproducible, single-GPU sub-billion VLM training, evaluation & MNN mobile export scaffold** engineered for preemptible cloud GPUs (`<180` Colab L4 Compute Units end-to-end across `520K` alignment + `1.50M` cleaned bilingual SFT samples).
+Beyond model weights, this repository provides a **fully reproducible, single-GPU sub-billion VLM training, evaluation & MNN mobile export scaffold** engineered for preemptible cloud GPUs (`~280` Colab Compute Units end-to-end across `520K` alignment + `1.50M` cleaned bilingual SFT samples).
 
 ---
 
@@ -103,7 +103,7 @@ All 9 multimodal benchmarks (**`34,567` total items**) and 5 pure-text benchmark
 
 | Model | Params | Open Data / Compute | `OCRBench` | `TextVQA` | `DocVQA` | `ChartQA` | `MMBench-CN` | `POPE` | `MMStar` | Pure-Text Retention |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`MNN-Pocket-0.3B-VL` (`v1.0`)** | **399M** *(414M LoRA)* | **`1.50M` / `<180` CU** | **`34.3%`** *(Reg `78%`)* | **`43.6%`** | **`42.7%`** | **`43.8%`** | **`47.2%`** | **`75.9%` (`F1 79.4`)** | **`30.5%`** | **Exact `0%` loss (LoRA-OFF)** |
+| **`MNN-Pocket-0.3B-VL` (`v1.0`)** | **399M** *(414M LoRA)* | **`1.50M` / `~280` CU** | **`34.3%`** *(Reg `78%`)* | **`43.6%`** | **`42.7%`** | **`43.8%`** | **`47.2%`** | **`75.9%` (`F1 79.4`)** | **`30.5%`** | **Exact `0%` loss (LoRA-OFF)** |
 | `MNN-Pocket-0.3B-VL` (`v1.0-preview`) | 399M *(414M LoRA)* | `590K` / `<100` CU | `27.3%` | `39.6%` | `32.9%` | `43.1%` | `39.3%` | `76.8%` (`F1 78.3`) | `29.1%` | Exact `0%` loss (`GSM8K 43.3%` merged) |
 | `SmolVLM2-256M` (HF) | 256M | Multi-stage 10M+ | `52.6%` | `49.9%` | `58.3%` | `55.8%` | EN-centric | — | `34.6%` | Full-SFT (pure-text degraded) |
 | `SmolVLM2-500M` (HF) | 507M | Multi-stage 10M+ | `61.0%` | `60.5%` | `70.5%` | `63.2%` | EN-centric | — | `38.3%` | Full-SFT (`GSM8K 4.0%` measured) |
