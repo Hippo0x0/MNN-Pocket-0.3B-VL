@@ -1,7 +1,7 @@
 # MNN-Pocket-0.3B-VL (`v1.0`)
 
 [![Hugging Face Weights](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-MNN--Pocket--0.3B--VL-yellow)](https://huggingface.co/Hippo0x0/MNN-Pocket-0.3B-VL)
-[![Hugging Face Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-Interactive%20Demo-blue)](https://huggingface.co/spaces/Hippo0x0/MNN-Pocket-0.3B-VL)
+[![iPhone 17 Pro Demo](https://img.shields.io/badge/iPhone%2017%20Pro-62s%20Offline%20Demo-blue)](ios/Pocket-VL-v1.0-iPhone17Pro-9Turns.mp4)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 
 **MNN-Pocket-0.3B-VL (`v1.0`)** is a lightweight, 100% **Apache-2.0** bilingual (Chinese & English) on-device Vision-Language Model extending [`taobao-mnn/MNN-Pocket-0.3B`](https://huggingface.co/taobao-mnn/MNN-Pocket-0.3B) (`310.0M`, **100% frozen**) with [`google/siglip2-base-patch16-naflex`](https://huggingface.co/google/siglip2-base-patch16-naflex) (`85.84M`) via dynamic **2×2 Pixel Shuffle + Bucketed `NaFlex-AnyRes`** (`3.56M`) and a **Frozen-Base LoRA (`r=32, α=32`, `14.34M`)** language adapter (**`413.7M` unmerged / `399.3M` merged**).
@@ -12,7 +12,7 @@ Running 100% offline on an **iPhone 17 Pro** (`MNN 3.6.2`, 4-thread CPU + SME2, 
 
 <a href="ios/Pocket-VL-v1.0-iPhone17Pro-9Turns.mp4"><img src="ios/iphone-chat-preview.png" alt="Bilingual camera QA in MNNLLMChat on iPhone 17 Pro" width="360"></a>
 
-[Try the Hugging Face Space](https://huggingface.co/spaces/Hippo0x0/MNN-Pocket-0.3B-VL) · [Download PyTorch & MNN Weights](https://huggingface.co/Hippo0x0/MNN-Pocket-0.3B-VL) · [Build the Zero-Patch iOS App](ios/README.md) · [Reproducible Training Pipeline](#reproducible-training--verification-pipeline)
+[Watch 62s iPhone 17 Pro Video](ios/Pocket-VL-v1.0-iPhone17Pro-9Turns.mp4) · [Download PyTorch, MNN & GGUF Weights](https://huggingface.co/Hippo0x0/MNN-Pocket-0.3B-VL) · [Build the Zero-Patch iOS App](ios/README.md) · [`llama.cpp` GGUF Guide (Patched Fork)](gguf/README.md)
 
 Beyond model weights, this repository provides a **fully reproducible, single-GPU sub-billion VLM training, evaluation & MNN mobile export scaffold** engineered for preemptible cloud GPUs (`~280` Colab Compute Units end-to-end across `520K` alignment + `1.50M` cleaned bilingual SFT samples).
 
@@ -25,7 +25,7 @@ Beyond model weights, this repository provides a **fully reproducible, single-GP
 - **Two Ready-to-Run MNN Mobile Packages + Zero-Patch `MNNLLMChat` iOS Client ([`ios/MNNLLMChat/`](ios/MNNLLMChat/))**:
   - `mnn/int8_512/` (`~401 MB`, recommended): High-precision bilingual OCR, code logs & Markdown tables (`0.26s–0.37s` short visual QA, `~1,500+ tok/s` prefill, `96–126 tok/s` decode on iPhone 17 Pro).
   - `mnn/int4_384/` (`~258 MB`, ultra-compact + 4 separable visual buckets): `0.29s` end-to-end camera QA (`218 tok/s` decode) in `579 MB` physical RAM.
-  - `gguf/` (`llama.cpp` `libmtmd`, `~315 MB`): `MNN-Pocket-0.3B-VL-Q4_K_M.gguf` (`223 MB`) + `mmproj-MNN-Pocket-0.3B-VL-Q8_0.gguf` (`92 MB`, native dynamic aspect-ratio `NaFlex`, `clip.projector_type = pocketvl`).
+  - `gguf/` (`llama.cpp` `libmtmd`, `~315 MB`): `MNN-Pocket-0.3B-VL-Q4_K_M.gguf` (`223 MB`) + `mmproj-MNN-Pocket-0.3B-VL-Q8_0.gguf` (`92 MB`, native dynamic aspect-ratio `NaFlex`, `clip.projector_type = pocketvl`). **Image inference (`--mmproj`) requires our patched fork [`Hippo0x0/llama.cpp@feature/pocket-vl-mtmd`](https://github.com/Hippo0x0/llama.cpp/tree/feature/pocket-vl-mtmd)** (see [`gguf/README.md`](gguf/README.md)).
 - **Native Aspect-Ratio `NaFlex-AnyRes` + `2×2` Pixel Shuffle**: Preserves 9:16 mobile screenshots, 16:9 terminals, and portrait documents without aspect-ratio distortion, grouping `576` vs `1024`-patch tiles into separate ViT buckets (~3× ViT self-attention FLOPs saved) with learnable 2D `image_newline` and `tile_sep` tokens.
 - **Deterministic `.npz` Byte-Offset Tar Index (`tar_index_dataset.py`) & 5-Gate Verification (`verify_training_gates.py`)**: Scans WebDataset `.tar` shards once into an `O(1) seek+read` offset table (`0.000%` duplicate samples across chunked `--resume` restarts), guarded by 5 executable pre-training assertions.
 

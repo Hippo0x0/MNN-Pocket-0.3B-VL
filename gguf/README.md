@@ -1,5 +1,9 @@
 # `llama.cpp` GGUF + `mmproj` Packages (`MNN-Pocket-0.3B-VL` `v1.0`)
 
+> [!IMPORTANT]
+> **Multimodal image inference (`--mmproj`) requires our patched `llama.cpp` fork ([`Hippo0x0/llama.cpp@feature/pocket-vl-mtmd`](https://github.com/Hippo0x0/llama.cpp/tree/feature/pocket-vl-mtmd)) or applying [`llama_cpp_pocketvl.patch`](llama_cpp_pocketvl.patch).**  
+> Stock upstream `ggml-org/llama.cpp` can run `MNN-Pocket-0.3B-VL-Q4_K_M.gguf` for **text-only** chat, but does not yet support our custom `clip.projector_type = pocketvl` (`Post-MLP RMSNorm + 2D image_newline`).
+
 Quantized GGUF weights for running **`MNN-Pocket-0.3B-VL` (`v1.0`)** via `llama.cpp` (`libmtmd`) with native dynamic aspect-ratio `SigLIP2-NaFlex` + `2×2` Pixel Shuffle + `FFN_GELU_ERF` + `RMSNorm` + 2D `image_newline` (`clip.projector_type = pocketvl`).
 
 ## Files (on Hugging Face `Hippo0x0/MNN-Pocket-0.3B-VL/gguf/`)
