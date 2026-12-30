@@ -1,8 +1,8 @@
 # `llama.cpp` GGUF + `mmproj` Packages (`MNN-Pocket-0.3B-VL` `v1.0`)
 
 > [!IMPORTANT]
-> **Multimodal image inference (`--mmproj`) requires our patched `llama.cpp` fork ([`Hippo0x0/llama.cpp@feature/pocket-vl-mtmd`](https://github.com/Hippo0x0/llama.cpp/tree/feature/pocket-vl-mtmd)) or applying [`llama_cpp_pocketvl.patch`](llama_cpp_pocketvl.patch).**  
-> Stock upstream `ggml-org/llama.cpp` can run `MNN-Pocket-0.3B-VL-Q4_K_M.gguf` for **text-only** chat, but does not yet support our custom `clip.projector_type = pocketvl` (`Post-MLP RMSNorm + 2D image_newline`).
+> **Multimodal image inference (`--mmproj`) requires our patched `llama.cpp` fork ([`Hippo0x0/llama.cpp@feature/pocket-vl-mtmd`](https://github.com/Hippo0x0/llama.cpp/tree/feature/pocket-vl-mtmd)) or applying [`llama_cpp_pocketvl.patch`](llama_cpp_pocketvl.patch)** (`clip.projector_type = pocketvl`: `Post-MLP RMSNorm + 2D image_newline`).  
+> **Pure-Text Quality Note**: `MNN-Pocket-0.3B-VL-Q4_K_M.gguf` permanently merges the `14.34M` visual LoRA into the `0.3B` LLM, which degrades pure-text translation, strict formatting, and multi-turn chat. If your app mixes **image QA + pure-text chat**, export an untouched base LLM GGUF + standalone visual LoRA adapter via [`export_gguf.py --separate-lora`](../export_gguf.py) and attach `llama_set_adapters_lora` **only on image requests** (`0.00%` text degradation).
 
 Quantized GGUF weights for running **`MNN-Pocket-0.3B-VL` (`v1.0`)** via `llama.cpp` (`libmtmd`) with native dynamic aspect-ratio `SigLIP2-NaFlex` + `2×2` Pixel Shuffle + `FFN_GELU_ERF` + `RMSNorm` + 2D `image_newline` (`clip.projector_type = pocketvl`).
 

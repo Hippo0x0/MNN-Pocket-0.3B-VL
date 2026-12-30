@@ -20,7 +20,7 @@ Beyond model weights, this repository provides a **fully reproducible, single-GP
 
 ## Highlights
 
-- **Zero-Degradation Dual-Mode Pure Text (`model.safetensors`, `198 MB`)**: Base `MNN-Pocket-0.3B` weights stay **100% untouched**. On pure-text turns (`image=None`), `vlm.set_lora_enabled(False)` bypasses all 196 LoRA adapters for **bit-exact `0.000000` logit parity** with the official base LLM (`55.2 tok/s` on Apple Silicon MPS). A single-file merged build (`model_merged.safetensors`, `860 MB`) is also published.
+- **Zero-Degradation Dual-Mode Pure Text (`model.safetensors`, `198 MB`)**: Base `MNN-Pocket-0.3B` weights stay **100% untouched**. On pure-text turns (`image=None`), `vlm.set_lora_enabled(False)` bypasses all 196 LoRA adapters for **bit-exact `0.000000` logit parity** with the official base LLM (`55.2 tok/s` on Apple Silicon MPS). A single-file merged build (`model_merged.safetensors`, `860 MB`) is also published for vision-only convenience *(note: permanently merging visual LoRA into a `0.3B` LLM degrades open-ended text translation, strict formatting, and multi-turn chat — see Pure-Text Retention below)*.
 - **2.5× Cleaned Bilingual Corpus & FP32 Model Soup (`v1.0`)**: Scaled from `590K` (`v1.0-preview`) to **`1,498,539`** strictly deduplicated & audited multimodal samples, achieving 45 consecutive monotonic validation-loss drops (`1.7580 → 1.1670`, `0` NaN) and FP32 Model Soup averaging (`model_soup.py`) over `step 10,500–11,250`.
 - **Two Ready-to-Run MNN Mobile Packages + Zero-Patch `MNNLLMChat` iOS Client ([`ios/MNNLLMChat/`](ios/MNNLLMChat/))**:
   - `mnn/int8_512/` (`~401 MB`, recommended): High-precision bilingual OCR, code logs & Markdown tables (`0.26s–0.37s` short visual QA, `~1,500+ tok/s` prefill, `96–126 tok/s` decode on iPhone 17 Pro).
@@ -98,7 +98,12 @@ All 9 multimodal benchmarks (**`34,567` total items**) and 5 pure-text benchmark
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **Official Base (`= LoRA-OFF`)** | **`29.87%`** / `24.44%` | `42.63%` | `29.52%` | `29.85%` | `39.67%` | **100% Bit-Exact Base (`0.000000` logit diff)** |
 | *Ref: Full-SFT (`step 1,580`)* | `28.90%` / `32.62%` | `45.92%` | `30.46%` | `31.90%` | `31.00%` *(`-8.67%`)* | CoT degraded & 2029 Olympics refusal lost |
-| **`v1.0` Merged (`model_merged`)** | `28.23%` / **`26.30%`** *(+1.86%)* | `40.91%` | `27.30%` | **`31.10%`** *(+1.25%)* | **`36.67%`** *(`9.2×` SmolVLM2)* | **Refusal & logic preserved**; use `LoRA-OFF` for `0.00%` loss |
+| **`v1.0` Merged (`model_merged`)** | `28.23%` / **`26.30%`** *(+1.86%)* | `40.91%` | `27.30%` | **`31.10%`** *(+1.25%)* | **`36.67%`** *(`-29.5%` CoT len)* | **MCQA & math preserved, but free-form text degrades** (use `LoRA-OFF`) |
+
+> [!WARNING]
+> **Pure-Text Degradation in Merged Weights (`model_merged.safetensors`, `mnn/*`, merged `gguf`)**:  
+> While merged weights preserve multiple-choice (`C-Eval`, `HellaSwag`) and `GSM8K` accuracy, permanently folding `14.34M` visual/OCR LoRA weights into a `0.3B` (`896d`) backbone significantly degrades **open-ended text generation**: `EN↔ZH` translation tends to echo input text verbatim due to OCR supervision bias, strict format compliance (`IFEval`-style lists/JSON/code) drops markedly, and multi-turn pure-text chat becomes terse or leaks VQA refusal templates.  
+> For applications mixing **image QA with pure-text chat, translation, or summarization**, always use unmerged **`model.safetensors`** (`LoRA-OFF` on text turns) in PyTorch, or export an untouched base LLM GGUF + standalone visual LoRA via `python3 export_gguf.py --separate-lora` and enable `llama_set_adapters_lora` **only on image turns** (`0.00%` pure-text loss).
 
 ### 3. Landscape Comparison vs. Sub-Billion Edge VLMs (`256M – 800M`)
 
@@ -129,7 +134,7 @@ On the same Apple Silicon Mac (`bfloat16`, greedy), `MNN-Pocket-0.3B-VL` decodes
 | `model_soup.py` | Uniform FP32 checkpoint averaging utility across tail cosine-annealed checkpoints |
 | `eval_benchmark.py` | 9-task public multimodal evaluator (`DocVQA`, `MMBench-CN`, `OCRBench`, `TextVQA`, `ChartQA`, `POPE`, `MMStar`, `AI2D`, `InfoVQA`) |
 | `eval_llm_retention.py` | Pure-text retention A/B evaluator (`C-Eval`, `ARC-Easy`, `ARC-Challenge`, `HellaSwag`, `GSM8K`, bilingual probes) |
-| `export_hf.py` / `export_mnn.py` | `.safetensors` (LoRA + `--merge-lora`) and separable 4-bucket `MNN` visual/LLM exporters |
+| `export_hf.py` / `export_mnn.py` / `export_gguf.py` | `.safetensors` (LoRA + `--merge-lora`), separable 4-bucket `MNN`, and `llama.cpp` GGUF (`--separate-lora` for zero-degradation dynamic LoRA) exporters |
 
 ```bash
 # 1. Run all 5 automated pre-training gates locally on CPU (~10s)
@@ -160,6 +165,7 @@ python3 export_hf.py --ckpt checkpoints/v1_0_lora/soup_tail4_bf16.pt --out-dir .
 ### Known Limitations (`v1.0`)
 1. **Visual Token Compression (`2×2` vs `4×4`)**: `2×2` Pixel Shuffle (`144` tokens per `384²` tile) caps multi-tile patch budgets on ultra-dense A4 documents compared to `4×4` (`64` tokens/tile) models.
 2. **`0.3B` Tail Boundaries**: Complex mathematical formula LaTeX (`OCRBench HMER 0.0%`), multi-step no-CoT arithmetic on `ChartQA-human` (`22.8%`), and `4× CircularEval` option-position bias (`23.75%` vs `47.24%` single-pass). On mobile MNN, prefer `mnn/int8_512/` (`~401 MB`) over `mnn/int4_384/` (`~258 MB`) when dense OCR accuracy is critical.
+3. **Generative Text Drift When LoRA Is Permanently Merged**: Static merged builds (`model_merged.safetensors`, `mnn/*`, `MNN-Pocket-0.3B-VL-Q4_K_M.gguf`) are intended for dedicated image/OCR pipelines; on pure-text turns they exhibit OCR copy-echo on translation, shorter replies, and weaker strict format compliance / multi-turn chat stability. Hybrid text+vision apps should dynamically disable LoRA on text-only turns (`model.safetensors` in PyTorch or `export_gguf.py --separate-lora` in `llama.cpp`).
 
 ### Roadmap (`v1.1` → `v2.0`)
 - **`v1.1` — Targeted Cosine Annealing (OCR / KIE / Chart Tail Boost)**: Low-LR targeted annealing over curated high-difficulty mixtures (`KIE` receipts & tilted waybills, `ChartQA-human` arithmetic/CoT, `DocVQA` fine print, `HMER` mathematical formulas, and 15-character digit strings) to close the OCR/document gap toward `SmolVLM2-256M` while preserving `0.00%` pure-text forgetting.
